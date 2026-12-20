@@ -4,11 +4,13 @@
     ".": {
       "entry": [
         "scripts/*.{mjs,js}",
-        "tools/**/*.{mjs,js}"
+        "tools/**/*.{mjs,js}",
+        "workers/scout-connect/src/index.ts"
       ],
       "project": [
         "scripts/**/*.{mjs,js}",
-        "tools/**/*.{mjs,js}"
+        "tools/**/*.{mjs,js}",
+        "workers/scout-connect/src/**/*.ts"
       ]
     },
     "apps/web": {
@@ -24,10 +26,28 @@
     },
     "apps/host-worker": {
       "entry": [
-        "src/index.ts"
+        "src/main.ts"
       ],
       "project": [
         "src/**/*.ts"
+      ]
+    },
+    "apps/desktop": {
+      "entry": [
+        "src/main.ts",
+        "after-pack.js",
+        "scripts/*.cjs"
+      ],
+      "project": [
+        "**/*.{ts,js,cjs}"
+      ]
+    },
+    "apps/updater": {
+      "entry": [
+        "server.mjs"
+      ],
+      "project": [
+        "**/*.{mjs,js}"
       ]
     },
     "packages/workflow": {
@@ -71,6 +91,17 @@
     "better-sqlite3",
     "@types/better-sqlite3",
     "playwright",
-    "@playwright/test"
+    "@playwright/test",
+    "server-only",
+    "@ai-sdk/provider",
+    "prebuild-install",
+    "@electron/rebuild"
+  ],
+  "ignoreBinaries": [
+    "netstat",
+    "findstr",
+    "start",
+    "xdg-open",
+    "su-exec"
   ]
 }

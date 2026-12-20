@@ -12,7 +12,7 @@
  *   node scripts/audit-logic-perf.mjs --limit 15
  *   node scripts/audit-logic-perf.mjs --json
  *   node scripts/audit-logic-perf.mjs --live
- *   node scripts/audit-logic-perf.mjs --live --base-url http://10.126.1.70:3000
+ *   node scripts/audit-logic-perf.mjs --live --base-url http://127.0.0.1:3000
  *   node scripts/audit-logic-perf.mjs --strict   # high 问题 > 0 时返回退出码 1
  */
 
@@ -49,7 +49,7 @@ function parseArgs(argv) {
     live: false,
     strict: false,
     limit: 10,
-    baseUrl: process.env.AUDIT_BASE_URL || "http://10.126.1.70:3000",
+    baseUrl: process.env.AUDIT_BASE_URL || "http://127.0.0.1:3000",
     envFile: "env/.envprod",
   };
   for (let i = 0; i < argv.length; i++) {

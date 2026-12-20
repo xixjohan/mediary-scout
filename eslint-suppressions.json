@@ -323,7 +323,7 @@
   },
   "packages/workflow/src/execution/worker.ts": {
     "complexity": {
-      "count": 7
+      "count": 6
     },
     "max-lines": {
       "count": 1
@@ -348,11 +348,6 @@
     }
   },
   "packages/workflow/src/persistence/sqlite/sqlite-media-library.ts": {
-    "max-lines": {
-      "count": 1
-    }
-  },
-  "packages/workflow/src/persistence/sqlite/sqlite-schema.ts": {
     "max-lines": {
       "count": 1
     }
