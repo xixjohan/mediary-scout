@@ -1,5 +1,14 @@
 import { LIBRARY_SCAN_JOBS_SCHEMA_SQL } from "./sqlite-library-scan-jobs.js";
 import type Database from "better-sqlite3";
+import {
+  ensureBaselineColumns,
+  ensureColumns,
+  LIBRARY_EPISODES_COLUMNS,
+  MEDIASERVER_CONFIGS_COLUMNS,
+  runSqliteMigrations,
+  STRM_TASKS_COLUMNS,
+  SUBSCRIPTION_POLICY_COLUMNS,
+} from "./sqlite-migrations.js";
 
 /**
  * 敏感设置键注册表（任务单 S1.5，P15）。命中的值落盘前经 AES-256-GCM 加密；
@@ -21,6 +30,132 @@ export const SECRET_SETTING_KEYS = new Set([
 ]);
 
 export function isSecretSettingKey(key: string): boolean { return SECRET_SETTING_KEYS.has(key) || key.startsWith("push_"); }
+
+export const MEDIA_LIBRARY_SCHEMA_SQL = `
+  CREATE TABLE IF NOT EXISTS media_libraries (
+    id text PRIMARY KEY,
+    account_id text NOT NULL,
+    name text NOT NULL,
+    library_type text NOT NULL DEFAULT 'other',
+    poster_style text NOT NULL DEFAULT 'poster',
+    is_pinned integer NOT NULL DEFAULT 0,
+    sort_order integer NOT NULL DEFAULT 0,
+    default_delivery_mode text NOT NULL DEFAULT 'redirect',
+    created_at text NOT NULL,
+    updated_at text NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_media_libraries_account
+    ON media_libraries (account_id, sort_order, created_at);
+
+  CREATE TABLE IF NOT EXISTS library_path_bindings (
+    id text PRIMARY KEY,
+    library_id text NOT NULL,
+    storage_id text NOT NULL,
+    remote_folder_id text NOT NULL,
+    remote_path text NOT NULL,
+    scheduled_scan_enabled integer NOT NULL DEFAULT 0,
+    scan_interval_minutes integer NOT NULL DEFAULT 360,
+    scan_cron text,
+    scan_mode text NOT NULL DEFAULT 'incremental_missing',
+    min_file_size_mb integer NOT NULL DEFAULT 100,
+    exclude_keywords text NOT NULL DEFAULT '[]',
+    delivery_mode text NOT NULL DEFAULT 'inherit',
+    last_scan_at text,
+    last_scan_status text,
+    created_at text NOT NULL,
+    updated_at text NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_library_bindings_lib
+    ON library_path_bindings (library_id);
+  CREATE INDEX IF NOT EXISTS idx_library_bindings_storage
+    ON library_path_bindings (storage_id);
+
+${LIBRARY_SCAN_JOBS_SCHEMA_SQL}
+
+  CREATE TABLE IF NOT EXISTS library_media_items (
+    id text PRIMARY KEY,
+    library_id text NOT NULL,
+    tmdb_id integer,
+    douban_id text,
+    media_type text NOT NULL DEFAULT 'movie',
+    title text NOT NULL,
+    original_title text,
+    release_year integer,
+    overview text,
+    poster_path text,
+    backdrop_path text,
+    rating real DEFAULT 0,
+    genres text NOT NULL DEFAULT '[]',
+    is_metadata_locked integer NOT NULL DEFAULT 0,
+    review_status text NOT NULL DEFAULT 'auto_accepted',
+    created_at text NOT NULL,
+    updated_at text NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_library_items_lib
+    ON library_media_items (library_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_library_items_tmdb
+    ON library_media_items (tmdb_id);
+
+  CREATE TABLE IF NOT EXISTS library_seasons (
+    id text PRIMARY KEY,
+    media_item_id text NOT NULL,
+    season_number integer NOT NULL,
+    name text NOT NULL,
+    total_episodes integer NOT NULL DEFAULT 0,
+    poster_path text,
+    air_date text
+  );
+  CREATE INDEX IF NOT EXISTS idx_library_seasons_item
+    ON library_seasons (media_item_id, season_number);
+
+  CREATE TABLE IF NOT EXISTS library_episodes (
+    id text PRIMARY KEY,
+    season_id text NOT NULL,
+    binding_id text NOT NULL DEFAULT '',
+    episode_number integer NOT NULL,
+    episode_name text,
+    storage_id text NOT NULL,
+    file_id text NOT NULL,
+    file_name text NOT NULL,
+    version_tag text DEFAULT '',
+    is_default_version integer NOT NULL DEFAULT 0,
+    pick_code text,
+    size_bytes integer NOT NULL DEFAULT 0,
+    video_codec text,
+    resolution text,
+    duration_seconds integer,
+    subtitles_json text NOT NULL DEFAULT '[]',
+    relative_path text,
+    status text NOT NULL DEFAULT 'active',
+    missing_since text,
+    last_seen_at text,
+    created_at text NOT NULL,
+    updated_at text NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_library_episodes_season
+    ON library_episodes (season_id, episode_number);
+  CREATE INDEX IF NOT EXISTS idx_library_episodes_season_version
+    ON library_episodes (season_id, episode_number, is_default_version DESC);
+  CREATE INDEX IF NOT EXISTS idx_library_episodes_binding
+    ON library_episodes (binding_id);
+  CREATE INDEX IF NOT EXISTS idx_library_episodes_binding_status
+    ON library_episodes (binding_id, status);
+  CREATE INDEX IF NOT EXISTS idx_library_episodes_storage_file
+    ON library_episodes (storage_id, file_id);
+
+  CREATE TABLE IF NOT EXISTS library_scan_snapshots (
+    id text PRIMARY KEY,
+    binding_id text NOT NULL,
+    dir_id text NOT NULL,
+    dir_name text NOT NULL,
+    dir_path text NOT NULL,
+    file_count integer NOT NULL DEFAULT 0,
+    last_modified_hash text NOT NULL,
+    checked_at text NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_library_snapshots_binding_dir
+    ON library_scan_snapshots (binding_id, dir_id);
+`;
 
 /**
  * The single SQLite schema (pure-SQLite single engine, task S1.4b — the Postgres
@@ -451,129 +586,7 @@ export const SQLITE_SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_reverse_scan_items_job
     ON reverse_scan_items (job_id, review_status);
 
-  CREATE TABLE IF NOT EXISTS media_libraries (
-    id text PRIMARY KEY,
-    account_id text NOT NULL,
-    name text NOT NULL,
-    library_type text NOT NULL DEFAULT 'other',
-    poster_style text NOT NULL DEFAULT 'poster',
-    is_pinned integer NOT NULL DEFAULT 0,
-    sort_order integer NOT NULL DEFAULT 0,
-    default_delivery_mode text NOT NULL DEFAULT 'redirect',
-    created_at text NOT NULL,
-    updated_at text NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS idx_media_libraries_account
-    ON media_libraries (account_id, sort_order, created_at);
-
-  CREATE TABLE IF NOT EXISTS library_path_bindings (
-    id text PRIMARY KEY,
-    library_id text NOT NULL,
-    storage_id text NOT NULL,
-    remote_folder_id text NOT NULL,
-    remote_path text NOT NULL,
-    scheduled_scan_enabled integer NOT NULL DEFAULT 0,
-    scan_interval_minutes integer NOT NULL DEFAULT 360,
-    scan_cron text,
-    scan_mode text NOT NULL DEFAULT 'incremental_missing',
-    min_file_size_mb integer NOT NULL DEFAULT 100,
-    exclude_keywords text NOT NULL DEFAULT '[]',
-    delivery_mode text NOT NULL DEFAULT 'inherit',
-    last_scan_at text,
-    last_scan_status text,
-    created_at text NOT NULL,
-    updated_at text NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS idx_library_bindings_lib
-    ON library_path_bindings (library_id);
-  CREATE INDEX IF NOT EXISTS idx_library_bindings_storage
-    ON library_path_bindings (storage_id);
-
-${LIBRARY_SCAN_JOBS_SCHEMA_SQL}
-
-  CREATE TABLE IF NOT EXISTS library_media_items (
-    id text PRIMARY KEY,
-    library_id text NOT NULL,
-    tmdb_id integer,
-    douban_id text,
-    media_type text NOT NULL DEFAULT 'movie',
-    title text NOT NULL,
-    original_title text,
-    release_year integer,
-    overview text,
-    poster_path text,
-    backdrop_path text,
-    rating real DEFAULT 0,
-    genres text NOT NULL DEFAULT '[]',
-    is_metadata_locked integer NOT NULL DEFAULT 0,
-    review_status text NOT NULL DEFAULT 'auto_accepted',
-    created_at text NOT NULL,
-    updated_at text NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS idx_library_items_lib
-    ON library_media_items (library_id, created_at DESC);
-  CREATE INDEX IF NOT EXISTS idx_library_items_tmdb
-    ON library_media_items (tmdb_id);
-
-  CREATE TABLE IF NOT EXISTS library_seasons (
-    id text PRIMARY KEY,
-    media_item_id text NOT NULL,
-    season_number integer NOT NULL,
-    name text NOT NULL,
-    total_episodes integer NOT NULL DEFAULT 0,
-    poster_path text,
-    air_date text
-  );
-  CREATE INDEX IF NOT EXISTS idx_library_seasons_item
-    ON library_seasons (media_item_id, season_number);
-
-  CREATE TABLE IF NOT EXISTS library_episodes (
-    id text PRIMARY KEY,
-    season_id text NOT NULL,
-    binding_id text NOT NULL DEFAULT '',
-    episode_number integer NOT NULL,
-    episode_name text,
-    storage_id text NOT NULL,
-    file_id text NOT NULL,
-    file_name text NOT NULL,
-    version_tag text DEFAULT '',
-    is_default_version integer NOT NULL DEFAULT 0,
-    pick_code text,
-    size_bytes integer NOT NULL DEFAULT 0,
-    video_codec text,
-    resolution text,
-    duration_seconds integer,
-    subtitles_json text NOT NULL DEFAULT '[]',
-    relative_path text,
-    status text NOT NULL DEFAULT 'active',
-    missing_since text,
-    last_seen_at text,
-    created_at text NOT NULL,
-    updated_at text NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS idx_library_episodes_season
-    ON library_episodes (season_id, episode_number);
-  CREATE INDEX IF NOT EXISTS idx_library_episodes_season_version
-    ON library_episodes (season_id, episode_number, is_default_version DESC);
-  CREATE INDEX IF NOT EXISTS idx_library_episodes_binding
-    ON library_episodes (binding_id);
-  CREATE INDEX IF NOT EXISTS idx_library_episodes_binding_status
-    ON library_episodes (binding_id, status);
-  CREATE INDEX IF NOT EXISTS idx_library_episodes_storage_file
-    ON library_episodes (storage_id, file_id);
-
-  CREATE TABLE IF NOT EXISTS library_scan_snapshots (
-    id text PRIMARY KEY,
-    binding_id text NOT NULL,
-    dir_id text NOT NULL,
-    dir_name text NOT NULL,
-    dir_path text NOT NULL,
-    file_count integer NOT NULL DEFAULT 0,
-    last_modified_hash text NOT NULL,
-    checked_at text NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS idx_library_snapshots_binding_dir
-    ON library_scan_snapshots (binding_id, dir_id);
+${MEDIA_LIBRARY_SCHEMA_SQL}
 
   INSERT INTO accounts (id, username, password_hash, is_owner, created_at)
     VALUES ('acct_default', 'default', '', 1, '1970-01-01T00:00:00.000Z')
@@ -581,180 +594,43 @@ ${LIBRARY_SCAN_JOBS_SCHEMA_SQL}
 `;
 
 /**
- * 补齐影视库全新体系可能缺失的数据表与列
+ * 初始化 SQLite schema 并执行一次性版本化迁移（PRAGMA user_version）。
+ */
+export function initializeSqliteSchema(db: Database.Database): void {
+  runSqliteMigrations(db, {
+    ensureMediaLibraryTables: (target) => {
+      target.exec(MEDIA_LIBRARY_SCHEMA_SQL);
+    },
+  });
+  db.exec(SQLITE_SCHEMA);
+  ensureBaselineColumns(db);
+}
+
+/**
+ * 补齐影视库全新体系可能缺失的数据表与列（委托给统一迁移模块）。
  */
 export function upgradeMediaLibraryShape(db: Database.Database): void {
-  // 如果已有老旧的 library_episodes 表，先增量补全字段，避免后续创建索引报错
-  const epCols = new Set((db.pragma("table_info(library_episodes)") as Array<{ name: string }>).map((c) => c.name));
-  if (epCols.size > 0) {
-    if (!epCols.has("binding_id")) db.exec("ALTER TABLE library_episodes ADD COLUMN binding_id text NOT NULL DEFAULT ''");
-    if (!epCols.has("version_tag")) db.exec("ALTER TABLE library_episodes ADD COLUMN version_tag text DEFAULT ''");
-    if (!epCols.has("is_default_version")) db.exec("ALTER TABLE library_episodes ADD COLUMN is_default_version integer NOT NULL DEFAULT 0");
-    if (!epCols.has("status")) db.exec("ALTER TABLE library_episodes ADD COLUMN status text NOT NULL DEFAULT 'active'");
-    if (!epCols.has("missing_since")) db.exec("ALTER TABLE library_episodes ADD COLUMN missing_since text");
-    if (!epCols.has("last_seen_at")) db.exec("ALTER TABLE library_episodes ADD COLUMN last_seen_at text");
-  }
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS media_libraries (
-      id text PRIMARY KEY,
-      account_id text NOT NULL,
-      name text NOT NULL,
-      library_type text NOT NULL DEFAULT 'other',
-      poster_style text NOT NULL DEFAULT 'poster',
-      is_pinned integer NOT NULL DEFAULT 0,
-      sort_order integer NOT NULL DEFAULT 0,
-      default_delivery_mode text NOT NULL DEFAULT 'redirect',
-      created_at text NOT NULL,
-      updated_at text NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_media_libraries_account
-      ON media_libraries (account_id, sort_order, created_at);
-
-    CREATE TABLE IF NOT EXISTS library_path_bindings (
-      id text PRIMARY KEY,
-      library_id text NOT NULL,
-      storage_id text NOT NULL,
-      remote_folder_id text NOT NULL,
-      remote_path text NOT NULL,
-      scheduled_scan_enabled integer NOT NULL DEFAULT 0,
-      scan_interval_minutes integer NOT NULL DEFAULT 360,
-      scan_cron text,
-      scan_mode text NOT NULL DEFAULT 'incremental_missing',
-      min_file_size_mb integer NOT NULL DEFAULT 100,
-      exclude_keywords text NOT NULL DEFAULT '[]',
-      delivery_mode text NOT NULL DEFAULT 'inherit',
-      last_scan_at text,
-      last_scan_status text,
-      created_at text NOT NULL,
-      updated_at text NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_library_bindings_lib
-      ON library_path_bindings (library_id);
-    CREATE INDEX IF NOT EXISTS idx_library_bindings_storage
-      ON library_path_bindings (storage_id);
-
-    ${LIBRARY_SCAN_JOBS_SCHEMA_SQL}
-
-    CREATE TABLE IF NOT EXISTS library_media_items (
-      id text PRIMARY KEY,
-      library_id text NOT NULL,
-      tmdb_id integer,
-      douban_id text,
-      media_type text NOT NULL DEFAULT 'movie',
-      title text NOT NULL,
-      original_title text,
-      release_year integer,
-      overview text,
-      poster_path text,
-      backdrop_path text,
-      rating real DEFAULT 0,
-      genres text NOT NULL DEFAULT '[]',
-      is_metadata_locked integer NOT NULL DEFAULT 0,
-      review_status text NOT NULL DEFAULT 'auto_accepted',
-      created_at text NOT NULL,
-      updated_at text NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_library_items_lib
-      ON library_media_items (library_id, created_at DESC);
-    CREATE INDEX IF NOT EXISTS idx_library_items_tmdb
-      ON library_media_items (tmdb_id);
-
-    CREATE TABLE IF NOT EXISTS library_seasons (
-      id text PRIMARY KEY,
-      media_item_id text NOT NULL,
-      season_number integer NOT NULL,
-      name text NOT NULL,
-      total_episodes integer NOT NULL DEFAULT 0,
-      poster_path text,
-      air_date text
-    );
-    CREATE INDEX IF NOT EXISTS idx_library_seasons_item
-      ON library_seasons (media_item_id, season_number);
-
-    CREATE TABLE IF NOT EXISTS library_episodes (
-      id text PRIMARY KEY,
-      season_id text NOT NULL,
-      binding_id text NOT NULL DEFAULT '',
-      episode_number integer NOT NULL,
-      episode_name text,
-      storage_id text NOT NULL,
-      file_id text NOT NULL,
-      file_name text NOT NULL,
-      version_tag text DEFAULT '',
-      is_default_version integer NOT NULL DEFAULT 0,
-      pick_code text,
-      size_bytes integer NOT NULL DEFAULT 0,
-      video_codec text,
-      resolution text,
-      duration_seconds integer,
-      subtitles_json text NOT NULL DEFAULT '[]',
-      relative_path text,
-      status text NOT NULL DEFAULT 'active',
-      missing_since text,
-      last_seen_at text,
-      created_at text NOT NULL,
-      updated_at text NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_library_episodes_season
-      ON library_episodes (season_id, episode_number);
-    CREATE INDEX IF NOT EXISTS idx_library_episodes_season_version
-      ON library_episodes (season_id, episode_number, is_default_version DESC);
-    CREATE INDEX IF NOT EXISTS idx_library_episodes_binding
-      ON library_episodes (binding_id);
-    CREATE INDEX IF NOT EXISTS idx_library_episodes_binding_status
-      ON library_episodes (binding_id, status);
-    CREATE INDEX IF NOT EXISTS idx_library_episodes_storage_file
-      ON library_episodes (storage_id, file_id);
-
-    CREATE TABLE IF NOT EXISTS library_scan_snapshots (
-      id text PRIMARY KEY,
-      binding_id text NOT NULL,
-      dir_id text NOT NULL,
-      dir_name text NOT NULL,
-      dir_path text NOT NULL,
-      file_count integer NOT NULL DEFAULT 0,
-      last_modified_hash text NOT NULL,
-      checked_at text NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_library_snapshots_binding_dir
-      ON library_scan_snapshots (binding_id, dir_id);
-  `);
+  ensureColumns(db, "library_episodes", LIBRARY_EPISODES_COLUMNS);
+  db.exec(MEDIA_LIBRARY_SCHEMA_SQL);
 }
 
-
 /**
- * 补上早于 last_taken_at 的库缺的列。
+ * 补上早于 last_taken_at 的库缺的列（委托给统一迁移模块）。
  */
 export function upgradeSubscriptionPolicyShape(db: Database.Database): void {
-  const cols = new Set((db.pragma("table_info(subscription_policies)") as Array<{ name: string }>).map((c) => c.name));
-  if (cols.size === 0) return;
-  if (!cols.has("last_taken_at")) db.exec("ALTER TABLE subscription_policies ADD COLUMN last_taken_at text");
-  if (!cols.has("custom_keywords")) db.exec("ALTER TABLE subscription_policies ADD COLUMN custom_keywords text NOT NULL DEFAULT '[]'");
-  if (!cols.has("priority_groups")) db.exec("ALTER TABLE subscription_policies ADD COLUMN priority_groups text NOT NULL DEFAULT '[]'");
-  if (!cols.has("season_episode_ranges")) db.exec("ALTER TABLE subscription_policies ADD COLUMN season_episode_ranges text NOT NULL DEFAULT '[]'");
-  if (!cols.has("subtitle_preference")) db.exec("ALTER TABLE subscription_policies ADD COLUMN subtitle_preference text NOT NULL DEFAULT '{\"terms\":[],\"require\":false}'");
+  ensureColumns(db, "subscription_policies", SUBSCRIPTION_POLICY_COLUMNS);
 }
 
 /**
- * 补上早于 delivery_mode 的库缺的列。
+ * 补上早于 delivery_mode 的库缺的列（委托给统一迁移模块）。
  */
 export function upgradeStrmTasksShape(db: Database.Database): void {
-  const cols = new Set((db.pragma("table_info(strm_tasks)") as Array<{ name: string }>).map((c) => c.name));
-  if (cols.size === 0) return;
-  if (!cols.has("delivery_mode")) db.exec("ALTER TABLE strm_tasks ADD COLUMN delivery_mode text DEFAULT 'redirect'");
-  if (!cols.has("media_server_id")) db.exec("ALTER TABLE strm_tasks ADD COLUMN media_server_id text");
-  if (!cols.has("media_library_id")) db.exec("ALTER TABLE strm_tasks ADD COLUMN media_library_id text");
-  if (!cols.has("media_library_name")) db.exec("ALTER TABLE strm_tasks ADD COLUMN media_library_name text");
+  ensureColumns(db, "strm_tasks", STRM_TASKS_COLUMNS);
 }
 
 /**
- * 补上早于 detected_libraries_json 的库缺的列。
+ * 补上早于 detected_libraries_json 的库缺的列（委托给统一迁移模块）。
  */
 export function upgradeMediaserverConfigsShape(db: Database.Database): void {
-  const cols = db.pragma("table_info(mediaserver_configs)") as Array<{ name: string }>;
-  if (cols.length === 0) return;
-  if (!cols.some((c) => c.name === "detected_libraries_json")) {
-    db.exec("ALTER TABLE mediaserver_configs ADD COLUMN detected_libraries_json text DEFAULT '[]'");
-  }
+  ensureColumns(db, "mediaserver_configs", MEDIASERVER_CONFIGS_COLUMNS);
 }
