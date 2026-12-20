@@ -27,6 +27,7 @@
 import type { PackageTreeFile, ResourceCandidate, TransferAttempt, TransferStatus, VerifiedFile } from "../domain/domain.js";
 import { episodeCodeFromFileName } from "../domain/episode-code.js";
 import type { StorageExecutor, UnparsedVideoFile } from "../domain/ports.js";
+import { listScopedChildDirectories, walkScopedSubdirectories } from "./storage-directory-helpers.js";
 import { isTianyiAuthError } from "./tianyi-client.js";
 import type { TianyiBatchEntry, TianyiClient, TianyiItem } from "./tianyi-client.js";
 
@@ -290,65 +291,32 @@ export class TianyiStorageExecutor implements StorageExecutor {
     maxDepth?: number;
   }): Promise<Array<{ id: string; path: string }>> {
     const safeRoot = this.assertSafeRecursiveListTarget(input.directoryId, "list subdirectories of");
-    const maxDepth = input.maxDepth ?? 6;
-    const results: Array<{ id: string; path: string }> = [];
-    const walk = async (dirId: string, prefix: string, depth: number): Promise<void> => {
-      if (depth > maxDepth) {
-        return;
-      }
-      // A subdir DISCOVERED under an in-scope parent is itself within scope (the same
-      // top-down derivation createDirectory relies on) — register it so a later
-      // removeDirectory can clear it. 天翼's SHARE_SAVE materializes wrapper subdirs
-      // SERVER-SIDE (not via createDirectory), so without this the movie flatten's
-      // removeDirectory(wrapper) hits WRITE_SCOPE_VIOLATION and leaves empty wrapper
-      // dirs + non-video junk behind (the PR#58 光鸭 lesson). Listing an OUT-of-scope
-      // dir does NOT widen scope (read ≠ write); registration is gated on the parent
-      // already being in scope, computed BEFORE listing.
-      const parentInScope = this.isWithinWriteScope(dirId);
-      const items = await this.client.listFiles(dirId);
-      for (const item of items) {
-        if (!isDirectory(item)) {
-          continue;
-        }
-        const childId = idOf(item);
-        if (!childId) {
-          continue;
-        }
-        if (parentInScope) {
-          this.derivedScopeIds.add(normalizeId(childId));
-        }
-        const path = `${prefix}${nameOf(item)}`;
-        results.push({ id: childId, path });
-        await walk(childId, `${path}/`, depth + 1);
-      }
-    };
-    await walk(safeRoot, "", 1);
-    return results;
+    return walkScopedSubdirectories({
+      rootDirectoryId: safeRoot,
+      maxDepth: input.maxDepth,
+      listItems: (dirId) => this.client.listFiles(dirId),
+      isDirectory,
+      idOf,
+      nameOf,
+      isWithinWriteScope: (dirId) => this.isWithinWriteScope(dirId),
+      registerDerivedScopeId: (childId) => {
+        this.derivedScopeIds.add(normalizeId(childId));
+      },
+    });
   }
 
   async listChildDirectories(directoryId: string): Promise<Array<{ id: string; name: string }>> {
-    // Derived-scope registration (same rule as the recursive lister above / pan123 #168):
-    // a subdir DISCOVERED under an in-scope parent is itself in scope. Without
-    // this, ensureMediaLibraryDirectory reusing an EXISTING show folder returns
-    // an unregistered id and the follow-up createDirectory(Season NN) dies with
-    // WRITE_SCOPE_VIOLATION (issue #210). Listing an OUT-of-scope dir must NOT
-    // widen scope (read ≠ write) — gate on the parent, computed BEFORE listing.
-    const parentInScope = this.isWithinWriteScope(directoryId);
-    const items = await this.client.listFiles(directoryId);
-    const dirs: Array<{ id: string; name: string }> = [];
-    for (const item of items) {
-      if (!isDirectory(item)) {
-        continue;
-      }
-      const id = idOf(item);
-      if (id) {
-        if (parentInScope) {
-          this.derivedScopeIds.add(normalizeId(id));
-        }
-        dirs.push({ id, name: nameOf(item) });
-      }
-    }
-    return dirs;
+    return listScopedChildDirectories({
+      directoryId,
+      listItems: (dirId) => this.client.listFiles(dirId),
+      isDirectory,
+      idOf,
+      nameOf,
+      isWithinWriteScope: (dirId) => this.isWithinWriteScope(dirId),
+      registerDerivedScopeId: (childId) => {
+        this.derivedScopeIds.add(normalizeId(childId));
+      },
+    });
   }
 
   async moveFiles(input: { fileIds: string[]; targetDirectoryId: string }): Promise<{ moved: string[] }> {

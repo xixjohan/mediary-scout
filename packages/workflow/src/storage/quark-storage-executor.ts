@@ -16,6 +16,7 @@
 import type { PackageTreeFile, ResourceCandidate, TransferAttempt, TransferStatus, VerifiedFile } from "../domain/domain.js";
 import { episodeCodeFromFileName } from "../domain/episode-code.js";
 import type { StorageExecutor, UnparsedVideoFile } from "../domain/ports.js";
+import { listScopedChildDirectories, walkScopedSubdirectories } from "./storage-directory-helpers.js";
 import {
   isQuarkAuthError,
   QUARK_PROFILE,
@@ -310,43 +311,24 @@ export class QuarkStorageExecutor implements StorageExecutor {
     maxDepth?: number;
   }): Promise<Array<{ id: string; path: string }>> {
     const safeRoot = this.assertSafeRecursiveListTarget(input.directoryId, "list subdirectories of");
-    const maxDepth = input.maxDepth ?? 6;
-    const results: Array<{ id: string; path: string }> = [];
-    const walk = async (dirId: string, prefix: string, depth: number): Promise<void> => {
-      if (depth > maxDepth) {
-        return;
-      }
-      const items = await this.client.listItems({ directoryId: dirId });
-      for (const item of items) {
-        if (!isDirectory(item)) {
-          continue;
-        }
-        const childId = idOf(item);
-        if (!childId) {
-          continue;
-        }
-        const path = `${prefix}${nameOf(item)}`;
-        results.push({ id: childId, path });
-        await walk(childId, `${path}/`, depth + 1);
-      }
-    };
-    await walk(safeRoot, "", 1);
-    return results;
+    return walkScopedSubdirectories({
+      rootDirectoryId: safeRoot,
+      maxDepth: input.maxDepth,
+      listItems: (dirId) => this.client.listItems({ directoryId: dirId }),
+      isDirectory,
+      idOf,
+      nameOf,
+    });
   }
 
   async listChildDirectories(directoryId: string): Promise<Array<{ id: string; name: string }>> {
-    const items = await this.client.listItems({ directoryId });
-    const dirs: Array<{ id: string; name: string }> = [];
-    for (const item of items) {
-      if (!isDirectory(item)) {
-        continue;
-      }
-      const id = idOf(item);
-      if (id) {
-        dirs.push({ id, name: nameOf(item) });
-      }
-    }
-    return dirs;
+    return listScopedChildDirectories({
+      directoryId,
+      listItems: (dirId) => this.client.listItems({ directoryId: dirId }),
+      isDirectory,
+      idOf,
+      nameOf,
+    });
   }
 
   async moveFiles(input: { fileIds: string[]; targetDirectoryId: string }): Promise<{ moved: string[] }> {
