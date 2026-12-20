@@ -21,6 +21,7 @@ import {
   resolveGlobalWorkspace,
 } from "../../../../lib/workflow-runtime";
 import { seriesTargetFor } from "../../../../lib/title-hub";
+import { recordResourcesInSearchIndex } from "../../../../lib/root-cause-stores";
 import { buildSearchCacheKey, resourceCache, resourceLimiter } from "./cache";
 
 /**
@@ -268,6 +269,22 @@ function formatStreamErrorEvent(result: Exclude<TitleResourceResult, { kind: "ok
   };
 }
 
+function indexFreshSearchResult(input: {
+  result: Extract<TitleResourceResult, { kind: "ok" }>;
+  accountId: string;
+  tmdbId: number;
+  cacheKeySuffix?: string | undefined;
+  year?: number | null | undefined;
+}): void {
+  if (input.result.cached) return;
+  recordResourcesInSearchIndex({
+    queryKey: `${input.accountId}:${input.tmdbId}${input.cacheKeySuffix ? `:${input.cacheKeySuffix}` : ""}`,
+    candidates: input.result.candidates,
+    tmdbId: input.tmdbId,
+    year: input.year,
+  });
+}
+
 function createResourceNdjsonStream(options: {
   filterPreferences?: AcquisitionFilterPreferences | undefined;
   accountId: string;
@@ -315,6 +332,7 @@ function createResourceNdjsonStream(options: {
         });
 
         if (result.kind === "ok") {
+          indexFreshSearchResult({ result, accountId, tmdbId, cacheKeySuffix, year: title.year });
           let snapshotId: string | undefined = result.snapshotId;
           if (result.snapshot !== null) {
             try {
@@ -463,6 +481,9 @@ export async function POST(request: NextRequest) {
     filterPreferences,
   });
 
+  if (result.kind === "ok") {
+    indexFreshSearchResult({ result, accountId, tmdbId, cacheKeySuffix, year: title.year });
+  }
   return handleResourceResult(result, {
     accountId,
     tmdbId,

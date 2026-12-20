@@ -51,7 +51,24 @@ export function createMirrorBackedStorage(options: MirrorBackedStorageOptions): 
           if (isFresh(input.directoryId)) {
             return treeStore.listTree(storageId, input.directoryId, input.maxDepth);
           }
-          return target.listTree(input);
+          const files = await target.listTree(input);
+          const nowIso = new Date(now()).toISOString();
+          if (files.length === 0) {
+            treeStore.replaceChildren(storageId, input.directoryId, [], nowIso);
+          } else if (files.every((file) => !file.path.includes("/"))) {
+            treeStore.replaceChildren(
+              storageId,
+              input.directoryId,
+              files.map((file) => ({
+                fileId: file.providerFileId,
+                name: file.path,
+                isDir: false,
+                sizeBytes: file.sizeBytes,
+              })),
+              nowIso,
+            );
+          }
+          return files;
         };
       }
       if (prop === "createDirectory") {

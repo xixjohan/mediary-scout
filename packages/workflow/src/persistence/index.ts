@@ -9,3 +9,4 @@ export * from "./sqlite/sqlite-library-scan-jobs.js";
 export * from "./sqlite/sqlite-media-library-lookup.js";
 export * from "./search-index-store.js";
 export * from "./drive-tree-store.js";
+export * from "./root-cause-stores.js";

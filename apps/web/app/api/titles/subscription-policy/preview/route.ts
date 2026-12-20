@@ -21,6 +21,7 @@ import { seriesTargetFor } from "../../../../../lib/title-hub";
 import { parseSeasonEpisodeRangesBody } from "../../../../../lib/subscription-policy-season-ranges";
 import { parseSubtitlePreference, parseSubscriptionPriorityGroups } from "../../../../../lib/subscription-policy-validation";
 import { buildSearchCacheKey, resourceCache, resourceLimiter } from "../../resources/cache";
+import { recordResourcesInSearchIndex } from "../../../../../lib/root-cause-stores";
 import { resolvePreviewDriveProvider } from "./drive-provider";
 
 /**
@@ -338,6 +339,14 @@ export async function POST(request: NextRequest): Promise<Response> {
     if (result.kind === "throttled") return { kind: "throttled", retryAfterMs: result.retryAfterMs };
     if (result.kind === "unauthorized") return { kind: "error", message: "unauthorized" };
     if (result.kind === "error") return { kind: "error", message: result.message };
+    if (result.kind === "ok" && !result.cached) {
+      recordResourcesInSearchIndex({
+        queryKey: `${accountId}:${parsed.tmdbId}${cacheKeySuffix ? `:${cacheKeySuffix}` : ""}`,
+        candidates: result.candidates,
+        tmdbId: parsed.tmdbId,
+        year: title.year,
+      });
+    }
     // 按展示名去重：资源取数按 candidateId 去重，而同一份资源换了关键词就可能拿到
     // 不同的 id。预览数的是「用户眼里的资源」，同名只算一个——否则「命中 24 个」里
     // 一半是重复名字，数字就不再是承诺。

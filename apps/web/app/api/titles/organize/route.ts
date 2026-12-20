@@ -1,6 +1,7 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
+import { createMirrorBackedStorage, type TrackedSeasonState } from "@media-track/workflow";
 import { requirePermission } from "../../../../lib/auth-chain";
-import type { TrackedSeasonState } from "@media-track/workflow";
+import { getDriveTreeStore } from "../../../../lib/root-cause-stores";
 import { buildAccountContextResolver, getWorkflowRepository } from "../../../../lib/workflow-runtime";
 import {
   NO_STORE,
@@ -182,14 +183,32 @@ async function resolveOrganizeContext(request: NextRequest) {
   }
 
   const accountContext = await buildAccountContextResolver()(accountId, target.connectedStorageId);
-  const storage = accountContext?.storage;
-  if (!storage) {
+  const rawStorage = accountContext?.storage;
+  if (!rawStorage) {
     return {
       errorResponse: NextResponse.json({ error: "storage unavailable" }, { status: 409, headers: NO_STORE }),
     };
   }
+  const isDryRun = dryRun === true;
+  let storage = rawStorage;
+  if (target.connectedStorageId) {
+    try {
+      // Preview reads fresh local SQLite mirror (<50ms); real writes always verify live and update mirror incrementally.
+      storage = createMirrorBackedStorage({
+        storageId: target.connectedStorageId,
+        storage: rawStorage,
+        treeStore: getDriveTreeStore(),
+        preferLive: !isDryRun,
+      });
+    } catch (error) {
+      console.warn(
+        "[organize] drive tree mirror unavailable, using live storage:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
 
-  return { accountId, target, accountContext, storage, dryRun: dryRun === true };
+  return { accountId, target, accountContext, storage, dryRun: isDryRun };
 }
 
 export async function POST(request: NextRequest) {

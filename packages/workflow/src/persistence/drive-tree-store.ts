@@ -61,6 +61,7 @@ export class DriveTreeStore {
   private readonly moveNodeStmt: Database.Statement;
   private readonly renameNodeStmt: Database.Statement;
   private readonly lastScannedStmt: Database.Statement;
+  private readonly scannedAtByDir = new Map<string, string>();
 
   constructor(private readonly db: Database.Database) {
     this.deleteChildrenStmt = db.prepare(
@@ -128,6 +129,11 @@ export class DriveTreeStore {
       }
     });
     sync();
+    this.scannedAtByDir.set(`${storageId}:${parentId}`, scannedAt);
+  }
+
+  recordDirectoryScan(storageId: string, parentId: string, scannedAt = new Date().toISOString()): void {
+    this.scannedAtByDir.set(`${storageId}:${parentId}`, scannedAt);
   }
 
   upsertNode(storageId: string, node: DriveTreeNodeInput, scannedAt = new Date().toISOString()): void {
@@ -205,6 +211,8 @@ export class DriveTreeStore {
   }
 
   lastScannedAt(storageId: string, parentId: string): string | null {
+    const memo = this.scannedAtByDir.get(`${storageId}:${parentId}`);
+    if (memo) return memo;
     const row = this.lastScannedStmt.get(storageId, parentId) as { scannedAt: string | null } | undefined;
     return row?.scannedAt ?? null;
   }
