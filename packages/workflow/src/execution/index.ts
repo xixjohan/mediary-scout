@@ -21,6 +21,7 @@ export * from "./organize-plan.js";
 export * from "./organize-run.js";
 export * from "./candidate-selector.js";
 export * from "./subscription-policy.js";
+export * from "./subscription-lifecycle-machine.js";
 export * from "./title-identity.js";
 export * from "./monitor-budget.js";
 export * from "./patrol-scope.js";

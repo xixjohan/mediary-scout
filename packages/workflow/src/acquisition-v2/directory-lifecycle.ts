@@ -15,11 +15,27 @@ import type { StorageExecutor } from "../domain/ports.js";
  * Staging lives UNDER the show directory, never inside a Season directory (a
  * recursive lister would otherwise leak isolated files as "obtained").
  */
+/** 隔离暂存根目录名：新建 `staging-<runId>` 默认隔离在活跃库之外，避免污染 `Movies/TV/Anime/` 与 STRM 扫描。 */
+export const STAGING_ROOT_FOLDER_NAME = ".staging";
+
+/** 在指定库根下获取或创建统一隔离暂存根目录 `.staging`。 */
+export async function ensureStagingRootDirectory(
+  executor: Pick<StorageExecutor, "createDirectory">,
+  libraryRootParentId: string,
+): Promise<string> {
+  return executor.createDirectory({
+    name: STAGING_ROOT_FOLDER_NAME,
+    parentId: libraryRootParentId,
+  });
+}
+
 export interface AcquisitionDirectories {
   showDirectoryId: string;
   /** season number -> its scoped Season directory id. */
   seasonDirectoryIds: Record<number, string>;
   stagingDirectoryId: string;
+  /** Parent directory holding `stagingDirectoryId` (`.staging` root when isolated, otherwise `showDirectoryId`). */
+  stagingParentDirectoryId?: string | undefined;
 }
 
 export interface EnsureSeasonDirectoriesRequest {
@@ -32,10 +48,12 @@ export interface EnsureSeasonDirectoriesRequest {
   tmdbId: number;
   /** The season number(s) this task covers (one, several, or all). */
   seasons: number[];
-  /** Run-scoped suffix so each run gets its own staging dir under the show dir. */
+  /** Run-scoped suffix so each run gets its own staging dir. */
   workflowRunId: string;
   /** Optional sibling category parent(s) (e.g. TV/Anime) checked before creating a new folder. */
   alternateCategoryParentIds?: string[];
+  /** Optional quarantined staging root (e.g. `/Mediary Scout/.staging`) keeping temp dirs out of the show folder. */
+  stagingRootParentId?: string | undefined;
   /** Whether to eagerly create `staging-<runId>` now (default true; pass false for lazy creation). */
   createStaging?: boolean;
 }
@@ -71,16 +89,17 @@ export async function ensureSeasonAcquisitionDirectories(
   for (const [season, dirId] of seasonEntries) {
     seasonDirectoryIds[season] = dirId;
   }
-  // Staging UNDER the show dir (never inside a Season dir).
-  // Deferred when createStaging === false so no_coverage/no-op runs leave zero empty dirs.
+  // Staging defaults to quarantined `stagingRootParentId` (`.staging/`) when provided,
+  // falling back to `showDirectoryId` for legacy callers.
+  const stagingParentDirectoryId = request.stagingRootParentId || showDirectoryId;
   const stagingDirectoryId =
     request.createStaging === false
       ? ""
       : await request.executor.createDirectory({
           name: `staging-${request.workflowRunId}`,
-          parentId: showDirectoryId,
+          parentId: stagingParentDirectoryId,
         });
-  return { showDirectoryId, seasonDirectoryIds, stagingDirectoryId };
+  return { showDirectoryId, seasonDirectoryIds, stagingDirectoryId, stagingParentDirectoryId };
 }
 
 /** A leftover staging dir the janitor handed over, and how this run reaches it. */

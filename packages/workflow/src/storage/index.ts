@@ -36,3 +36,4 @@ export * from "./reverse-storage-scanner.js";
 export * from "./storage-archive-adapter.js";
 export * from "./egress-no-proxy.js";
 export * from "./open-api-circuit.js";
+export * from "./mirror-backed-storage.js";

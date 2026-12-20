@@ -75,6 +75,61 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
       ensureColumns(db, "mediaserver_configs", MEDIASERVER_CONFIGS_COLUMNS);
     },
   },
+  {
+    version: 2,
+    description: "Create FTS5 shared resource index, search query negative cache, and local drive_tree_nodes mirror",
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS search_query_cache (
+          query_key TEXT PRIMARY KEY,
+          backend TEXT NOT NULL,
+          fetched_at INTEGER NOT NULL,
+          expires_at INTEGER NOT NULL,
+          result_count INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'ok'
+        );
+        CREATE INDEX IF NOT EXISTS idx_search_query_cache_expires
+          ON search_query_cache (expires_at);
+
+        CREATE TABLE IF NOT EXISTS resource_index (
+          candidate_id TEXT PRIMARY KEY,
+          normalized_name TEXT NOT NULL,
+          raw_name TEXT NOT NULL,
+          share_url TEXT,
+          source_backend TEXT NOT NULL,
+          size_bytes INTEGER,
+          tmdb_hint INTEGER,
+          year_hint INTEGER,
+          first_seen_at INTEGER NOT NULL,
+          last_seen_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_resource_index_last_seen
+          ON resource_index (last_seen_at);
+        CREATE INDEX IF NOT EXISTS idx_resource_index_tmdb_hint
+          ON resource_index (tmdb_hint);
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS resource_index_fts USING fts5(
+          candidate_id UNINDEXED,
+          normalized_name,
+          tokenize='trigram'
+        );
+
+        CREATE TABLE IF NOT EXISTS drive_tree_nodes (
+          storage_id TEXT NOT NULL,
+          file_id TEXT NOT NULL,
+          parent_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          is_dir INTEGER NOT NULL DEFAULT 0,
+          size_bytes INTEGER NOT NULL DEFAULT 0,
+          updated_at TEXT,
+          scanned_at TEXT NOT NULL,
+          PRIMARY KEY (storage_id, file_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_drive_tree_nodes_parent
+          ON drive_tree_nodes (storage_id, parent_id);
+      `);
+    },
+  },
 ];
 
 export const SQLITE_SCHEMA_VERSION = SQLITE_MIGRATIONS[SQLITE_MIGRATIONS.length - 1]!.version;

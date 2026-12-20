@@ -7,3 +7,5 @@ export * from "./subscription-policy-store.js";
 export * from "./sqlite/sqlite-media-library.js";
 export * from "./sqlite/sqlite-library-scan-jobs.js";
 export * from "./sqlite/sqlite-media-library-lookup.js";
+export * from "./search-index-store.js";
+export * from "./drive-tree-store.js";

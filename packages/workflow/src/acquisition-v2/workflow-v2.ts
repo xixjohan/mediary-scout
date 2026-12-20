@@ -54,6 +54,8 @@ export interface RunAcquisitionV2WorkflowRequest {
   categoryParentId: string;
   /** Sibling category parent(s) checked before creating a new folder (prevents TV/Anime twins). */
   alternateCategoryParentIds?: string[];
+  /** Optional quarantined staging root (e.g. `/Mediary Scout/.staging`) keeping temp dirs out of `Show/`. */
+  stagingRootParentId?: string;
   seasons: V2WorkflowSeason[];
   qualityPreference: string;
   /** 实有 = the DB obtained marks for this title (the agent's prior markObtained).
@@ -171,15 +173,18 @@ export async function runAcquisitionV2Workflow(
         ...(request.alternateCategoryParentIds?.length
           ? { alternateCategoryParentIds: request.alternateCategoryParentIds }
           : {}),
+        ...(request.stagingRootParentId ? { stagingRootParentId: request.stagingRootParentId } : {}),
         createStaging: false,
       });
 
+  const stagingParentDirectoryId =
+    directories.stagingParentDirectoryId ?? request.stagingRootParentId ?? directories.showDirectoryId;
   let createdStagingDirectoryId: string | undefined = directories.stagingDirectoryId || undefined;
   const ensureStagingDirectory = async (): Promise<string> => {
     if (createdStagingDirectoryId) return createdStagingDirectoryId;
     const id = await request.executor.createDirectory({
       name: `staging-${request.workflowRunId}`,
-      parentId: directories.showDirectoryId,
+      parentId: stagingParentDirectoryId,
     });
     createdStagingDirectoryId = id;
     directories.stagingDirectoryId = id;
@@ -209,7 +214,7 @@ export async function runAcquisitionV2Workflow(
       executor: request.executor,
       stagingDirectoryId: directories.stagingDirectoryId,
       getStagingDirectoryId: () => createdStagingDirectoryId,
-      parentDirectoryId: directories.showDirectoryId,
+      parentDirectoryId: stagingParentDirectoryId,
       onLeak: (leak) => leaks.push(leak),
       onCleanupUnverified: (event) => unverified.push(event),
       keep: () => {
