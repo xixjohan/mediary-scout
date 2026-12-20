@@ -1,5 +1,3 @@
-import type { TaskAgentPromptOptions } from "./task-agents.js";
-
 export interface UserRequestPromptInput {
   messages: Array<{ body: string; episodeTags: string[]; createdAt: string }>;
   /** This work's rejected resources (already filtered out of search results by link
@@ -14,7 +12,7 @@ export interface UserRequestPromptInput {
 
 /** Whether the prompt carries a user request (the block renders, and the replace-run
  *  variants of the snapshot pointer and the loops apply). */
-export function hasUserRequests(options: Pick<TaskAgentPromptOptions, "userRequests">): boolean {
+export function hasUserRequests(options: { userRequests?: UserRequestPromptInput | undefined }): boolean {
   const req = options.userRequests;
   return req !== undefined && (req.messages.length > 0 || req.pending.length > 0);
 }
@@ -37,7 +35,7 @@ function gb(bytes: number | null): string {
 
 /** The user's replace requests, fenced as untrusted data (the words are the user's,
  *  but a message can quote a resource title, and titles come from outside). */
-export function userRequestBlock(options: Pick<TaskAgentPromptOptions, "userRequests">): string {
+export function userRequestBlock(options: { userRequests?: UserRequestPromptInput | undefined }): string {
   const req = options.userRequests;
   if (!req || !hasUserRequests(options)) return "";
   const lines: string[] = [

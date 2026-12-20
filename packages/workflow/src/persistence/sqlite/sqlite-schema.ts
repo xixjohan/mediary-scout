@@ -733,6 +733,7 @@ export function upgradeSubscriptionPolicyShape(db: Database.Database): void {
   if (!cols.has("custom_keywords")) db.exec("ALTER TABLE subscription_policies ADD COLUMN custom_keywords text NOT NULL DEFAULT '[]'");
   if (!cols.has("priority_groups")) db.exec("ALTER TABLE subscription_policies ADD COLUMN priority_groups text NOT NULL DEFAULT '[]'");
   if (!cols.has("season_episode_ranges")) db.exec("ALTER TABLE subscription_policies ADD COLUMN season_episode_ranges text NOT NULL DEFAULT '[]'");
+  if (!cols.has("subtitle_preference")) db.exec("ALTER TABLE subscription_policies ADD COLUMN subtitle_preference text NOT NULL DEFAULT '{\"terms\":[],\"require\":false}'");
 }
 
 /**

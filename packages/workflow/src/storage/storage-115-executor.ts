@@ -106,74 +106,21 @@ export const PAN115_HARNESS_RESERVE_CALLS = 5;
 // 兼容既有导入点（测试从本模块取 infoHashFromMagnet）。
 export { infoHashFromMagnet };
 
-export interface Pan115Item {
-  id?: string | number;
-  fid?: string | number;
-  file_id?: string | number;
-  cid?: string | number;
-  name?: string;
-  n?: string;
-  size?: string | number;
-  s?: string | number;
-  fc?: string | number;
-  isDirectory?: boolean;
-}
+import type {
+  Pan115ActionResult,
+  Pan115DirectoryInfo,
+  Pan115Item,
+  Pan115OfflineTask,
+  Pan115StorageApi,
+} from "./pan115-types.js";
 
-export interface Pan115DirectoryInfo {
-  state: boolean;
-  path: Array<{
-    cid?: string | number;
-    name?: string;
-  }>;
-}
-
-export interface Pan115ActionResult {
-  ok: boolean;
-  message: string;
-  alreadyTransferred?: boolean;
-  code?: number;
-}
-
-export interface Pan115OfflineTask {
-  infoHash: string;
-  name: string;
-  /** 0–100; 0 with status "waiting"/"downloading" is a non-秒传 in-flight task. */
-  percentDone: number;
-  /** 115 status code (1=waiting, 2=downloading, 5/-1=failed, ...). */
-  status: number;
-  statusText: string;
-  url: string;
-}
-
-export interface Pan115StorageApi {
-  createFolder(input: { name: string; parentId: string }): Promise<string>;
-  listItems(input: { directoryId: string }): Promise<Pan115Item[]>;
-  getDirectoryInfo(input: { directoryId: string }): Promise<Pan115DirectoryInfo | null>;
-  receiveShare(input: {
-    shareCode: string;
-    receiveCode: string;
-    directoryId: string;
-  }): Promise<Pan115ActionResult>;
-  addOfflineTask(input: { url: string; directoryId: string }): Promise<Pan115ActionResult>;
-  removeOfflineTask(input: { infoHashes: string[] }): Promise<Pan115ActionResult>;
-  /** The account's current offline (cloud-download) tasks — `ac=task_lists`, a
-   *  single plain-cookie GET. Used to read whether a queued task is a completed
-   *  秒传 (don't cancel) or an in-flight real download (cancel). */
-  listOfflineTasks(input?: { page?: number }): Promise<Pan115OfflineTask[]>;
-  moveItems(input: { fileIds: string[]; targetDirectoryId: string }): Promise<Pan115ActionResult>;
-  deleteItems(input: { fileIds: string[] }): Promise<Pan115ActionResult>;
-  renameFile(input: { fileId: string; newName: string }): Promise<Pan115ActionResult>;
-  /** 初始化文件上传（/open/upload/init）。`status === 2` 表示秒传已完成。
-   *  Optional：只有实现了上传能力的 client 提供；缺失时字幕上传路径不可用，
-   *  自动降级回离线任务。 */
-  initUpload?(input: {
-    fileName: string;
-    fileSize: number;
-    directoryId: string;
-    fileSha1: string;
-    preid?: string;
-  }): Promise<{ status: number; fileId?: string; pickCode?: string }>;
-}
+export type {
+  Pan115ActionResult,
+  Pan115DirectoryInfo,
+  Pan115Item,
+  Pan115OfflineTask,
+  Pan115StorageApi,
+};
 
 export interface Storage115ExecutorOptions {
   api: Pan115StorageApi;
@@ -1343,6 +1290,7 @@ export class Storage115Executor implements StorageExecutor {
     try {
       tasks = await this.callApi("listOfflineTasks", () => this.api.listOfflineTasks());
     } catch {
+      // 尽力而为的离线状态探测：拉取列表失败返回 null，交由上层退避重试
       return null;
     }
     const wanted = infoHash.toLowerCase();

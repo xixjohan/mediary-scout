@@ -161,7 +161,7 @@ import type {
  * inline: a fresh SQLite database needs the FINAL shape up front, not migration
  * steps. The acct_default seed row matches what the old twin produced.
  */
-import { SQLITE_SCHEMA, upgradeStrmTasksShape, upgradeMediaLibraryShape } from "./sqlite/sqlite-schema.js";
+import { SQLITE_SCHEMA, upgradeStrmTasksShape, upgradeMediaLibraryShape, upgradeSubscriptionPolicyShape } from "./sqlite/sqlite-schema.js";
 export { SQLITE_SCHEMA };
 
 // Lazy-load the native better-sqlite3 at CALL time (the desktop path), NOT at module
@@ -326,23 +326,7 @@ export class SqliteWorkflowRepository implements WorkflowRepository {
    * ALTER 会在第二次开库时报 duplicate column。
    */
   private upgradeSubscriptionPolicyShape(): void {
-    const cols = this.db.pragma("table_info(subscription_policies)") as Array<{ name: string }>;
-    if (cols.length === 0) return; // 表还没建（全新库刚建好，或没有这张表）
-    if (!cols.some((c) => c.name === "last_taken_at")) {
-      this.db.exec("ALTER TABLE subscription_policies ADD COLUMN last_taken_at text");
-    }
-    if (!cols.some((c) => c.name === "custom_keywords")) {
-      this.db.exec("ALTER TABLE subscription_policies ADD COLUMN custom_keywords text NOT NULL DEFAULT '[]'");
-    }
-    if (!cols.some((c) => c.name === "priority_groups")) {
-      this.db.exec("ALTER TABLE subscription_policies ADD COLUMN priority_groups text NOT NULL DEFAULT '[]'");
-    }
-    if (!cols.some((c) => c.name === "season_episode_ranges")) {
-      this.db.exec("ALTER TABLE subscription_policies ADD COLUMN season_episode_ranges text NOT NULL DEFAULT '[]'");
-    }
-    if (!cols.some((c) => c.name === "subtitle_preference")) {
-      this.db.exec("ALTER TABLE subscription_policies ADD COLUMN subtitle_preference text NOT NULL DEFAULT '{\"terms\":[],\"require\":false}'");
-    }
+    upgradeSubscriptionPolicyShape(this.db);
   }
 
   private upgradeStrmTasksShape(): void {

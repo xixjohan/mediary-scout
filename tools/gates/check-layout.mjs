@@ -20,8 +20,8 @@ const ROOT_ALLOWLIST = new Set([
   ".dependency-cruiser.cjs", ".dependency-cruiser-known-violations.json",
   "eslint-suppressions.json", ".worker_secret",
   "Dockerfile", "Dockerfile.dev", "LICENSE", "README.md", "README.en.md", "AGENTS.md", "AGENT.md",
-  "package.json", "package-lock.json", "pnpm-lock.yaml", "tsconfig.json", "vitest.config.ts",
-  "eslint.config.mjs", "docker-compose.yml", "dev.bat", "smoke.bat",
+  "package.json", "package-lock.json", "tsconfig.json", "vitest.config.ts",
+  "eslint.config.mjs", "docker-compose.yml",
 ]);
 const ROOT_DIR_ALLOWLIST = new Set([
   ".git", ".github", ".claude", ".githooks", ".next", ".venv", "node_modules",

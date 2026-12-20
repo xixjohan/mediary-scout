@@ -7,7 +7,7 @@ import type {
   Pan115Item,
   Pan115OfflineTask,
   Pan115StorageApi,
-} from "./storage-115-executor.js";
+} from "./pan115-types.js";
 
 export type { Pan115OfflineTask };
 
