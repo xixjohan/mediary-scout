@@ -42,6 +42,9 @@ export interface StorageExecutor {
    *  Refuses protected/root/parent directories — only sub-directories inside the
    *  write scope may be removed. */
   removeDirectory(directoryId: string): Promise<{ removed: boolean }>;
+  /** Optional batched directory removal for brands supporting multi-id delete (e.g. 115).
+   *  Each id must still pass the exact same write-scope & protected-root checks. */
+  removeDirectories?(directoryIds: string[]): Promise<{ removed: string[]; failed: string[] }>;
   /** Path-preserving recursive snapshot of a staging directory (all files, not just videos). */
   listTree(input: { directoryId: string; maxDepth?: number }): Promise<PackageTreeFile[]>;
   /** Recursive subdirectories under a directory (path relative to it) — the source

@@ -23,7 +23,8 @@ export function buildCleanupSuffix(archived: number, removed: number, renamed = 
  */
 export async function dedupeAndCleanupShow(input: {
   organizer: MediaOrganizer;
-  storage?: Pick<StorageExecutor, "listChildDirectories" | "listTree" | "removeDirectory">;
+  storage?: Pick<StorageExecutor, "listChildDirectories" | "listTree" | "removeDirectory"> &
+    Partial<Pick<StorageExecutor, "removeDirectories">>;
   title: TrackedSeasonState["title"];
   showDirectoryId: string;
   fallbackCategoryParentId?: string | undefined;

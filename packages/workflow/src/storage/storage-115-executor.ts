@@ -1139,7 +1139,7 @@ export class Storage115Executor implements StorageExecutor {
     return { moved, removed: removableDirectoryIds };
   }
 
-  async removeDirectory(directoryId: string): Promise<{ removed: boolean }> {
+  private async assertSafeRemovableDirectory(directoryId: string): Promise<string> {
     const safe = await this.assertWithinWriteScope(directoryId, "remove directory");
     // Only ephemeral sub-directories may be removed. Refuse the write-scope
     // roots, any protected directory, and the movies parent — deleting one of
@@ -1151,8 +1151,36 @@ export class Storage115Executor implements StorageExecutor {
     ) {
       throw new Error(`SAFETY_VIOLATION: refusing to remove protected/root directory cid=${safe}`);
     }
+    return safe;
+  }
+
+  async removeDirectory(directoryId: string): Promise<{ removed: boolean }> {
+    const safe = await this.assertSafeRemovableDirectory(directoryId);
     const result = await this.callApi("deleteItems", () => this.api.deleteItems({ fileIds: [safe] }));
     return { removed: result.ok };
+  }
+
+  async removeDirectories(directoryIds: string[]): Promise<{ removed: string[]; failed: string[] }> {
+    if (directoryIds.length === 0) return { removed: [], failed: [] };
+    const safeIds: string[] = [];
+    const failed: string[] = [];
+    for (const id of directoryIds) {
+      try {
+        safeIds.push(await this.assertSafeRemovableDirectory(id));
+      } catch {
+        // Expected: out-of-scope or protected ids must be refused, not batched.
+        failed.push(id);
+      }
+    }
+    const removed: string[] = [];
+    const BATCH_SIZE = 50;
+    for (let i = 0; i < safeIds.length; i += BATCH_SIZE) {
+      const batch = safeIds.slice(i, i + BATCH_SIZE);
+      const result = await this.callApi("deleteItems", () => this.api.deleteItems({ fileIds: batch }));
+      if (result.ok) removed.push(...batch);
+      else failed.push(...batch);
+    }
+    return { removed, failed };
   }
 
   async listTree(input: { directoryId: string; maxDepth?: number }): Promise<PackageTreeFile[]> {

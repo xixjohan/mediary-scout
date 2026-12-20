@@ -5,6 +5,7 @@ import {
   organizeDriftCopy,
   organizePlanCopy,
   planOrganizeMoves,
+  isVideoFile,
   MediaOrganizer,
   StorageArchiveAdapter,
   ensureMediaLibraryDirectory,
@@ -417,6 +418,40 @@ function formatTvPreviewCopy(plan: Awaited<ReturnType<typeof planTvDirectoryMain
   return parts.length > 0 ? `预览完成：${parts.join("、")}。` : "当前目录已整齐，无需额外操作。";
 }
 
+async function organizeNonEmptyStagingDirs(input: {
+  storage: any;
+  organizer: MediaOrganizer;
+  stagingDirs: Array<{ id: string; name: string }>;
+  showDirectoryId: string;
+  title: TrackedSeasonState["title"];
+  fallbackCategoryParentId: string;
+}): Promise<{ placedEpisodes: string[]; archivedCount: number; organizedCount: number }> {
+  const placedEpisodes: string[] = [];
+  let archivedCount = 0;
+  let organizedCount = 0;
+  for (const st of input.stagingDirs) {
+    const stTree = await input.storage.listTree({ directoryId: st.id }).catch(() => null);
+    if (stTree && !stTree.some((f: { path: string }) => isVideoFile(f.path))) {
+      continue;
+    }
+    organizedCount += 1;
+    const res = await input.organizer.organizeStagingDirectory({
+      stagingDirectoryId: st.id,
+      showDirectoryId: input.showDirectoryId,
+      title: input.title.title,
+      type: input.title.type === "anime" ? "anime" : "tv",
+      year: input.title.year,
+      tmdbId: input.title.tmdbId,
+      fallbackCategoryParentId: input.fallbackCategoryParentId,
+    });
+    if (res.status === "organized") {
+      placedEpisodes.push(...res.placedEpisodes);
+      archivedCount += res.archivedCount;
+    }
+  }
+  return { placedEpisodes, archivedCount, organizedCount };
+}
+
 export async function handleTvOrganize(input: {
   storage: any;
   title: TrackedSeasonState["title"];
@@ -479,27 +514,19 @@ export async function handleTvOrganize(input: {
   });
 
   const stagingDirs = await findTvStagingDirectories(storage, showDirectoryId, input.sourceDirectoryId);
-  const allPlaced: string[] = [];
-  let totalArchived = 0;
+  const stagingResult = await organizeNonEmptyStagingDirs({
+    storage,
+    organizer,
+    stagingDirs,
+    showDirectoryId,
+    title: input.title,
+    fallbackCategoryParentId: input.tvParentDirectoryId ?? showDirectoryId,
+  });
+  const allPlaced = stagingResult.placedEpisodes;
+  let totalArchived = stagingResult.archivedCount;
+  const organizedStagingCount = stagingResult.organizedCount;
 
-  for (const st of stagingDirs) {
-    const res = await organizer.organizeStagingDirectory({
-      stagingDirectoryId: st.id,
-      showDirectoryId,
-      title: input.title.title,
-      type: input.title.type === "anime" ? "anime" : "tv",
-      year: input.title.year,
-      tmdbId: input.title.tmdbId,
-      fallbackCategoryParentId: input.tvParentDirectoryId ?? showDirectoryId,
-    });
-
-    if (res.status === "organized") {
-      allPlaced.push(...res.placedEpisodes);
-      totalArchived += res.archivedCount;
-    }
-  }
-
-  // 季目录内的重复版本统一归档 + 清理残留 staging/空包装壳目录
+  // 季目录内的重复版本统一归档 + 批量清理残留 staging/空包装壳目录
   const cleanupResult = await dedupeAndCleanupShow({
     organizer,
     storage,
@@ -509,15 +536,17 @@ export async function handleTvOrganize(input: {
   });
   totalArchived += cleanupResult.archived;
 
-  // 对已落盘 Season 目录执行规范化批量重命名（剔除水印/杂项标签 + .sc/.tc → .zh-CN/.zh-TW）
+  // 对已落盘 Season 目录执行规范化批量重命名（复用已缓存 listTree）
   const batchRename = await applySeasonFileRenames({
     storage,
     showDirectoryId,
     title: input.title.title,
   });
 
-  // 整理过程中可能新建/残留 staging 或空包装壳目录，收尾再扫一次
-  const finalCleanup = await cleanupExtraDirectories({ storage, parentDirectoryId: showDirectoryId });
+  // 仅当本次真正整理过非空 staging 时才收尾再扫一次
+  const finalCleanup = organizedStagingCount > 0
+    ? await cleanupExtraDirectories({ storage, parentDirectoryId: showDirectoryId })
+    : { removed: [] as string[], remaining: [] as string[] };
 
   // 缺扩展名的正片整理器认不出（如 `...AAC-ColorTV`），如实告知并支持一键补后缀。
   const unrecognized = await scanUnrecognizedSummary({ storage, showDirectoryId });

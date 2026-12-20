@@ -528,7 +528,8 @@ export async function applySeasonFileRenames(input: {
  * Never removes `Season NN` directories or folders holding videos/unknown files.
  */
 export async function cleanupExtraDirectories(input: {
-  storage: Pick<StorageExecutor, "listChildDirectories" | "listTree" | "removeDirectory">;
+  storage: Pick<StorageExecutor, "listChildDirectories" | "listTree" | "removeDirectory"> &
+    Partial<Pick<StorageExecutor, "removeDirectories">>;
   parentDirectoryId: string;
 }): Promise<CleanupExtraDirectoriesResult> {
   const childDirs = await input.storage.listChildDirectories(input.parentDirectoryId);
@@ -545,11 +546,30 @@ export async function cleanupExtraDirectories(input: {
     }
   });
 
+  const safeToRemove: Array<{ id: string; name: string }> = [];
   for (const { dir, tree, ok } of probedDirs) {
     if (!ok || !isSafeToRemoveDirectory(tree)) {
       remaining.push(dir.name);
       continue;
     }
+    safeToRemove.push(dir);
+  }
+
+  if (safeToRemove.length > 1 && typeof input.storage.removeDirectories === "function") {
+    try {
+      const batch = await input.storage.removeDirectories(safeToRemove.map((d) => d.id));
+      const removedSet = new Set(batch.removed);
+      for (const dir of safeToRemove) {
+        if (removedSet.has(dir.id)) removed.push(dir.name);
+        else remaining.push(dir.name);
+      }
+      return { removed, remaining };
+    } catch {
+      // Fallback to sequential per-directory removal if batch API fails.
+    }
+  }
+
+  for (const dir of safeToRemove) {
     try {
       const res = await input.storage.removeDirectory(dir.id);
       if (res.removed !== false) removed.push(dir.name);
