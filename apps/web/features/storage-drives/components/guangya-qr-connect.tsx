@@ -3,7 +3,7 @@
 import { LoaderCircle, QrCode, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "../../../lib/use-router";
-import { buildGuangYaQrContent } from "../../../lib/guangya-qr-content";
+import { buildGuangYaQrContent } from "../core/guangya-qr-content";
 
 type Session = { deviceCode: string; userCode: string; verificationUrl: string; expiresIn: number; interval: number };
 
@@ -38,7 +38,7 @@ export function GuangYaQrConnect() {
     setPhase("loading");
     setMessage("");
     try {
-      const res = await fetch(API, { method: "POST" });
+      const res = await fetch(API, { method: "POST", signal: AbortSignal.timeout(15_000) });
       const data = (await res.json()) as { ok: boolean; error?: string } & Partial<Session>;
       if (!data.ok || !data.deviceCode || !data.userCode || !data.verificationUrl) {
         throw new Error(data.error ?? "无法获取二维码");
@@ -71,7 +71,9 @@ export function GuangYaQrConnect() {
       let status = "pending";
       let error: string | undefined;
       try {
-        const res = await fetch(`${API}/status?deviceCode=${encodeURIComponent(s.deviceCode)}`);
+        const res = await fetch(`${API}/status?deviceCode=${encodeURIComponent(s.deviceCode)}`, {
+          signal: AbortSignal.timeout(15_000),
+        });
         const data = (await res.json()) as { ok: boolean; status?: string; error?: string };
         if (data.ok && data.status) {
           status = data.status;

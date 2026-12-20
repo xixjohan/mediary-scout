@@ -3,7 +3,7 @@ import { PageLoginGuard } from "../../lib/page-auth-guard";
 import { ClientLoginRedirect } from "../../features/auth/components/client-login-redirect";
 import Link from "next/link";
 import { connection } from "next/server";
-import { collapseToRanges } from "../../lib/episode-ranges";
+import { collapseToRanges } from "../../features/catalog/core/episode-ranges";
 import {
   Bell,
   CalendarClock,
@@ -243,6 +243,7 @@ function NotificationCard({
           <Link
             className="feed-action"
             href={`/foreign-work/${encodeURIComponent(notification.workflowRunId)}`}
+            prefetch={false}
           >
             去处理 →
           </Link>

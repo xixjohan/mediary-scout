@@ -405,7 +405,7 @@ export function StrmScheduleView({ storages }: { storages: StorageItem[] }) {
       <div className="strm-page-header">
         <div className="strm-page-header-copy">
           <div className="strm-page-heading">
-            <Link href="/storage" className="btn btn-secondary btn-sm" style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem" }}>
+            <Link href="/storage" prefetch={false} className="btn btn-secondary btn-sm" style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem" }}>
               <ArrowLeft size={14} /> 返回网盘
             </Link>
             <h1 className="strm-page-title">STRM 任务计划与串流中继</h1>

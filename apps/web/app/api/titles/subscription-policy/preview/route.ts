@@ -148,6 +148,7 @@ async function readJson(request: NextRequest): Promise<unknown> {
   try {
     return await request.json();
   } catch {
+    // 非 JSON 请求体按 null 交给 parsePreviewBody 返回 400
     return null;
   }
 }

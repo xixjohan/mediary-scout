@@ -75,13 +75,32 @@ function checkWorkflowFile(filePath) {
   }
 }
 
-// 2. 扫描 apps/web/components/*qr*.tsx 中的前端扫码确认逻辑
-const componentsDir = join(root, "apps", "web", "components");
-if (readdirSync(componentsDir)) {
-  const entries = readdirSync(componentsDir);
+// 2. 递归扫描 apps/web/features/storage-drives/components 与 apps/web/components 下的 *qr*.tsx，
+//    以及 apps/web/features/*/application/*service.ts 中的外部 fetch 调用
+const qrScanRoots = [
+  join(root, "apps", "web", "features", "storage-drives", "components"),
+  join(root, "apps", "web", "components"),
+];
+let qrFilesChecked = 0;
+
+for (const dir of qrScanRoots) {
+  scanQrComponents(dir);
+}
+
+function scanQrComponents(dir) {
+  let entries;
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return;
+  }
   for (const entry of entries) {
-    if (entry.includes("qr") && entry.endsWith(".tsx")) {
-      const fullPath = join(componentsDir, entry);
+    const fullPath = join(dir, entry);
+    const stat = statSync(fullPath);
+    if (stat.isDirectory()) {
+      scanQrComponents(fullPath);
+    } else if (entry.includes("qr") && entry.endsWith(".tsx")) {
+      qrFilesChecked++;
       checkQrComponentFile(fullPath);
     }
   }
@@ -90,23 +109,50 @@ if (readdirSync(componentsDir)) {
 function checkQrComponentFile(filePath) {
   filesScanned++;
   const content = readFileSync(filePath, "utf8");
-  // 若包含 confirm 函数，检查 confirm 内是否含有 AbortController 或 signal
-  const confirmMatch = content.match(/async function confirm[\s\S]*?\{([\s\S]*?)\n\s{2}\}/);
-  if (confirmMatch) {
-    const confirmBody = confirmMatch[1];
-    if (confirmBody.includes("fetch(") && !confirmBody.includes("AbortController") && !confirmBody.includes("signal")) {
+  const lines = content.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!/\bfetch\(/.test(line) || line.trim().startsWith("//") || line.trim().startsWith("*")) continue;
+    fetchCallsChecked++;
+    const context = lines.slice(Math.max(0, i - 6), Math.min(lines.length, i + 10)).join("\n");
+    if (!context.includes("signal") && !context.includes("AbortController") && !context.includes("AbortSignal")) {
       violations.push({
         file: relative(root, filePath),
-        line: 1,
-        code: "async function confirm(...) { ... fetch(...) }",
-        reason: "前端扫码确认方法缺少 AbortController / signal 超时保护，存在永久卡死风险",
+        line: i + 1,
+        code: line.trim(),
+        reason: "前端扫码组件 fetch() 缺少 AbortController / signal 超时保护，存在永久卡死风险",
       });
+    }
+  }
+}
+
+const featuresDir = join(root, "apps", "web", "features");
+for (const feature of readdirSync(featuresDir)) {
+  const appDir = join(featuresDir, feature, "application");
+  let entries;
+  try {
+    entries = readdirSync(appDir);
+  } catch {
+    continue;
+  }
+  for (const entry of entries) {
+    if (entry.endsWith(".ts") && !entry.endsWith(".test.ts")) {
+      checkWorkflowFile(join(appDir, entry));
     }
   }
 }
 
 // 执行扫描
 scanWorkflowDir(workflowSrcDir);
+
+if (qrFilesChecked === 0) {
+  violations.push({
+    file: "apps/web/features/storage-drives/components",
+    line: 1,
+    code: "*qr*.tsx",
+    reason: "未扫描到任何 QR 组件文件，门禁路径可能已失效",
+  });
+}
 
 console.log(`[HTTP Timeout Gate] 正在扫描外部网络调用与前端扫码组件...`);
 

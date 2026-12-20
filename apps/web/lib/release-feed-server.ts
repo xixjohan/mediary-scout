@@ -1,8 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
+import { BoundedTtlMap } from "@media-track/shared";
 import { compareReleaseTags, parseReleaseNotes, parseReleaseTag, type ReleaseNote } from "./release-version";
-import { normalizeCommit } from "./deployment-update";
+import { normalizeCommit } from "../features/settings-system/core/deployment-update";
 
 /**
  * 在线更新源（S5.6，需求 #5）：完全独立指向**当前仓库** `xixjohan/mediary-scout`。
@@ -43,7 +44,7 @@ export interface DesktopRelease {
 
 let cache: { at: number; ttl: number; feed: ReleaseEntry[] } | null = null;
 let desktopCache: { at: number; ttl: number; release: DesktopRelease | null } | null = null;
-const relationCache = new Map<string, { at: number; relation: CommitRelation | null }>();
+const relationCache = new BoundedTtlMap<string, CommitRelation | null>({ maxEntries: 200, ttlMs: OK_TTL_MS });
 
 let feedInFlight: Promise<ReleaseEntry[]> | null = null;
 let desktopInFlight: Promise<DesktopRelease | null> | null = null;
@@ -71,7 +72,7 @@ export async function fetchCommitRelation(
 ): Promise<CommitRelation | null> {
   const key = `${base}...${head}`;
   const hit = relationCache.get(key);
-  if (hit && Date.now() - hit.at < (hit.relation ? OK_TTL_MS : FAIL_TTL_MS)) return hit.relation;
+  if (hit !== undefined) return hit;
   const running = relationInFlight.get(key);
   if (running) return running;
   const started = generation;
@@ -102,7 +103,7 @@ async function loadCommitRelation(key: string, fetchImpl: typeof fetch, started:
   const repo = updateRepoSlug();
   const repoRes = await fetchRelationFromRepo(fetchImpl, repo, key);
   const relation = repoRes.relation;
-  if (started === generation) relationCache.set(key, { at: Date.now(), relation });
+  if (started === generation) relationCache.set(key, relation, relation ? OK_TTL_MS : FAIL_TTL_MS);
   return relation;
 }
 

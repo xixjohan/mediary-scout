@@ -45,6 +45,7 @@ export async function startPan115OAuthRelay(): Promise<Pan115OAuthStartResult> {
         callback_url: `${base}/callback-popup`,
         server_use: true,
       }),
+      signal: AbortSignal.timeout(15_000),
     });
 
     if (!res.ok) {
@@ -86,6 +87,7 @@ async function handleSuccessPoll(
     await fetch(`${base}/api/oauth/confirm-received/${encodeURIComponent(sessionId)}`, {
       method: "POST",
       headers: { "User-Agent": "MediaryScout/1.0" },
+      signal: AbortSignal.timeout(5_000),
     });
   } catch {
     /* non-fatal */
@@ -113,6 +115,7 @@ export async function pollPan115OAuthRelay(sessionId: string): Promise<Pan115OAu
         Accept: "application/json",
         "User-Agent": "MediaryScout/1.0",
       },
+      signal: AbortSignal.timeout(15_000),
     });
 
     if (!res.ok) {

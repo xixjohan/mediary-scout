@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from "@media-track/shared";
 import type { StorageExecutor } from "../domain/ports.js";
 import type { PackageTreeFile } from "../domain/domain.js";
 import { mediaLibraryFolderName } from "../domain/media-library-folder.js";
@@ -435,8 +436,11 @@ export class MediaOrganizer {
     let archivedCount = 0;
     const archivedItems: string[] = [];
 
-    for (const dir of seasonDirs) {
-      const tree = await this.storage.listTree({ directoryId: dir.id });
+    const seasonTrees = await mapWithConcurrency(seasonDirs, 4, async (dir) => ({
+      dir,
+      tree: await this.storage.listTree({ directoryId: dir.id }),
+    }));
+    for (const { dir, tree } of seasonTrees) {
       const videos: MediaCandidateItem[] = tree
         .map((file) => {
           const parts = file.path.split("/").filter(Boolean);
@@ -485,15 +489,16 @@ export class MediaOrganizer {
 
     const removed: string[] = [];
     const remaining: string[] = [];
-    for (const dir of stagingDirs) {
-      let tree: PackageTreeFile[];
+    const probedStaging = await mapWithConcurrency(stagingDirs, 4, async (dir) => {
       try {
-        tree = await this.storage.listTree({ directoryId: dir.id });
+        const tree = await this.storage.listTree({ directoryId: dir.id });
+        return { dir, tree, ok: true as const };
       } catch {
-        remaining.push(dir.name);
-        continue;
+        return { dir, tree: [] as PackageTreeFile[], ok: false as const };
       }
-      if (!isSafeToRemoveStaging(tree)) {
+    });
+    for (const { dir, tree, ok } of probedStaging) {
+      if (!ok || !isSafeToRemoveStaging(tree)) {
         remaining.push(dir.name);
         continue;
       }

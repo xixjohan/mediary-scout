@@ -47,6 +47,8 @@
     "gate:suspense": "node tools/gates/check-suspense-fallbacks.mjs",
     "gate:db-parity": "node tools/gates/check-db-persistence-parity.mjs",
     "drill:restore": "node scripts/sqlite-restore-drill.mjs",
+    "audit:health": "node scripts/audit-logic-perf.mjs",
+    "audit:health:live": "node scripts/audit-logic-perf.mjs --live",
     "upstream:audit": "node tools/upstream/audit-upstream.mjs",
     "upstream:fetch-audit": "node tools/upstream/audit-upstream.mjs --fetch",
     "gate:deps": "depcruise --config .dependency-cruiser.cjs --ignore-known=.dependency-cruiser-known-violations.json apps packages workers",

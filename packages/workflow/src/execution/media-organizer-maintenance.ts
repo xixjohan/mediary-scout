@@ -470,10 +470,14 @@ export async function applySeasonFileRenames(input: {
   const errors: RenameFailure[] = [];
   const cache = new Map<string, Set<string>>();
 
-  for (const dir of seasonDirs) {
+  const seasonTrees = await mapWithConcurrency(seasonDirs, 4, async (dir) => {
+    const tree = await input.storage.listTree({ directoryId: dir.id }).catch(() => []);
+    return { dir, tree };
+  });
+
+  for (const { dir, tree } of seasonTrees) {
     const match = SEASON_DIR_PATTERN.exec(dir.name.trim());
     const seasonNumber = match?.[1] ? Number(match[1]) : 1;
-    const tree = await input.storage.listTree({ directoryId: dir.id }).catch(() => []);
     const plan = collectSeasonRenameItems({
       directoryId: dir.id,
       directoryName: dir.name.trim(),
@@ -531,17 +535,18 @@ export async function cleanupExtraDirectories(input: {
   const removed: string[] = [];
   const remaining: string[] = [];
 
-  for (const dir of childDirs) {
-    const trimmed = dir.name.trim();
-    if (SEASON_DIR_PATTERN.test(trimmed)) continue;
-    let tree: PackageTreeFile[];
+  const candidateDirs = childDirs.filter((dir) => !SEASON_DIR_PATTERN.test(dir.name.trim()));
+  const probedDirs = await mapWithConcurrency(candidateDirs, 4, async (dir) => {
     try {
-      tree = await input.storage.listTree({ directoryId: dir.id });
+      const tree = await input.storage.listTree({ directoryId: dir.id });
+      return { dir, tree, ok: true as const };
     } catch {
-      remaining.push(dir.name);
-      continue;
+      return { dir, tree: [] as PackageTreeFile[], ok: false as const };
     }
-    if (!isSafeToRemoveDirectory(tree)) {
+  });
+
+  for (const { dir, tree, ok } of probedDirs) {
+    if (!ok || !isSafeToRemoveDirectory(tree)) {
       remaining.push(dir.name);
       continue;
     }

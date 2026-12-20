@@ -6,7 +6,7 @@ import {
   getAccountDriveFileManager,
   getTmdbAccesses,
 } from "../../../../../lib/workflow-runtime";
-import { isDemoMode } from "../../../../../lib/demo-mode";
+import { isDemoMode } from "../../../../../features/settings-system/core/demo-mode";
 import {
   MediaLibraryScanner,
   TmdbSearchProvider,
@@ -67,7 +67,9 @@ async function getOrCreateLibraryScanner(accountId: string): Promise<MediaLibrar
           releaseYear: top.year ?? null,
           genres: [],
         };
-      } catch {
+      } catch (err) {
+        // 单条 TMDB 补全失败不阻断扫描，保留日志供排查
+        console.warn("[library-scan] TMDB lookup failed:", String(err));
         return null;
       }
     },

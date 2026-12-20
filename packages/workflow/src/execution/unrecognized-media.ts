@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from "@media-track/shared";
 import type { StorageExecutor } from "../domain/ports.js";
 import type { PackageTreeFile } from "../domain/domain.js";
 import { isJunkFile, isVideoFile } from "./version-ranker.js";
@@ -178,14 +179,16 @@ export async function scanUnrecognizedMedia(input: {
     (dir) => /^Season\s+\d+$/i.test(dir.name.trim()) || dir.name.trim().toLowerCase().startsWith("staging-"),
   );
 
-  for (const dir of targets) {
+  const scanned = await mapWithConcurrency(targets, 4, async (dir) => {
     try {
       const tree = await input.storage.listTree({ directoryId: dir.id });
-      items.push(...collectUnrecognizedFromTree(tree, dir, minSizeBytes));
+      return collectUnrecognizedFromTree(tree, dir, minSizeBytes);
     } catch {
       // 单个目录失败不影响整体结果
+      return [];
     }
-  }
+  });
+  for (const group of scanned) items.push(...group);
 
   return items;
 }

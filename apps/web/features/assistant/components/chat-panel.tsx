@@ -91,11 +91,11 @@ export function ChatPanel({
       return;
     }
 
-    let isSubscribed = true;
+    const controller = new AbortController();
     setLoadingHistory(true);
     setHistoryLoadError(false);
 
-    fetch(`/api/chat/conversations/${conversationId}`)
+    fetch(`/api/chat/conversations/${conversationId}`, { signal: controller.signal })
       .then(async (res) => {
         if (!res.ok) throw new Error("加载会话失败");
         return (await res.json()) as {
@@ -103,7 +103,7 @@ export function ChatPanel({
         };
       })
       .then((data) => {
-        if (!isSubscribed) return;
+        if (controller.signal.aborted) return;
         if (!data.messages || data.messages.length === 0) {
           setMessages([INITIAL_MESSAGE]);
         } else {
@@ -120,16 +120,16 @@ export function ChatPanel({
         }
       })
       .catch(() => {
-        if (!isSubscribed) return;
+        if (controller.signal.aborted) return;
         setMessages([]);
         setHistoryLoadError(true);
       })
       .finally(() => {
-        if (isSubscribed) setLoadingHistory(false);
+        if (!controller.signal.aborted) setLoadingHistory(false);
       });
 
     return () => {
-      isSubscribed = false;
+      controller.abort();
     };
   }, [conversationId, historyLoadAttempt]);
 

@@ -394,7 +394,7 @@ try {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "1.5rem" }}>
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.5rem" }}>
-            <Link href="/settings" className="btn btn-secondary btn-sm" style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem" }}>
+            <Link href="/settings" prefetch={false} className="btn btn-secondary btn-sm" style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem" }}>
               <ArrowLeft size={14} /> 返回设置
             </Link>
             <h1 style={{ fontSize: "1.5rem", fontWeight: 600, margin: 0 }}>影视库配置 (Plex / Emby / Jellyfin)</h1>

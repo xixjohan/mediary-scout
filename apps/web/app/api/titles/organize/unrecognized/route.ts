@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from "@media-track/shared";
 import { connection, NextResponse, type NextRequest } from "next/server";
 import {
   buildRenamedFileName,
@@ -156,14 +157,14 @@ async function confirmRenames(input: {
   );
 
   const namesByDir = new Map<string, Set<string>>();
-  for (const dirId of dirIds) {
+  await mapWithConcurrency([...dirIds], 4, async (dirId) => {
     try {
       const tree = await input.storage.listTree({ directoryId: dirId });
       namesByDir.set(dirId, new Set(tree.filter((file) => !file.path.includes("/")).map((file) => file.path)));
     } catch {
       // 回查失败：保留原结论
     }
-  }
+  });
 
   return input.results.map((item) => {
     if (item.to === undefined || item.reason !== undefined) return item;

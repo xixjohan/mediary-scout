@@ -90,6 +90,7 @@ async function OwnerIngestSurface({
         <Link
           className="nav-item"
           href="/storage"
+          prefetch={false}
           style={{ display: "inline-flex", marginBottom: 16 }}
         >
           <ArrowLeft size={16} aria-hidden />

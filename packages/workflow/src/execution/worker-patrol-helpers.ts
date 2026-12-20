@@ -44,7 +44,8 @@ export async function loadNoCoverageStreaks(
     return parsed && typeof parsed === "object" && !Array.isArray(parsed)
       ? (parsed as Record<string, NoCoverageStreakEntry>)
       : {};
-  } catch {
+  } catch (err) {
+    console.warn("[patrol] loadPatrolNoCoverageStreaks failed, resetting backoff view:", err instanceof Error ? err.message : String(err));
     return {};
   }
 }

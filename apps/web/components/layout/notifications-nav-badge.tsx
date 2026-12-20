@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { isDemoModeClient } from "../../lib/demo-mode";
+import { isDemoModeClient } from "../../features/settings-system/core/demo-mode";
 import { DEMO_ACQUIRED_EVENT, demoSessionNotifications, listDemoAcquisitions } from "../../lib/demo-session";
-import { getLastSeen } from "../../lib/notifications-seen";
+import { getLastSeen } from "../../features/activity/core/notifications-seen";
 
 /** Unread count on the 通知 nav: notifications newer than this browser's last-seen
  *  watermark. Clears when the 通知 page is opened (which advances the watermark).
@@ -15,26 +15,26 @@ export function NotificationsNavBadge({ storageId }: { storageId?: string | unde
   const [demoUnread, setDemoUnread] = useState(0);
 
   useEffect(() => {
-    let alive = true;
+    const controller = new AbortController();
     const poll = async () => {
       try {
         const url = storageId
           ? `/api/notifications/meta?w=${encodeURIComponent(storageId)}`
           : "/api/notifications/meta";
-        const res = await fetch(url, { cache: "no-store" });
+        const res = await fetch(url, { cache: "no-store", signal: controller.signal });
         if (!res.ok) return;
         const data = (await res.json()) as { createdAts?: string[] };
         const lastSeen = getLastSeen();
         const unread = (data.createdAts ?? []).filter((createdAt) => createdAt > lastSeen).length;
-        if (alive) setCount(unread);
+        if (!controller.signal.aborted) setCount(unread);
       } catch {
-        // transient
+        // transient or aborted
       }
     };
     void poll();
     const id = setInterval(() => void poll(), 8000);
     return () => {
-      alive = false;
+      controller.abort();
       clearInterval(id);
     };
   }, [storageId]);

@@ -3,9 +3,9 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { checkForUpdatesAction, saveAutoUpdateAction, startUpdateAction } from "../../../../app/update-actions";
-import { AUTO_UPDATE_HOURS } from "../../../../lib/auto-update-schedule";
+import { AUTO_UPDATE_HOURS } from "../../core/auto-update-schedule";
 import { copyText } from "../../../../lib/copy-text";
-import { ACTIVE_UPDATER_PHASES as ACTIVE } from "../../../../lib/update-state";
+import { ACTIVE_UPDATER_PHASES as ACTIVE } from "../../core/update-state";
 import type { UpdaterStatus } from "../../../../lib/updater-client";
 
 const PROGRESS: Record<string, number> = { waiting: 5, backing_up: 15, building: 50, switching: 80, verifying: 92 };
@@ -23,14 +23,17 @@ export function UpdateNowButton({ tag, initial }: { tag: string | null; initial:
   useEffect(() => {
     if (!running) return;
     let sawDown = false;
-    let stopped = false;
+    const controller = new AbortController();
     const timer = setInterval(() => {
       void (async () => {
         try {
-          const response = await fetch("/api/update/status", { cache: "no-store" });
+          const response = await fetch("/api/update/status", {
+            cache: "no-store",
+            signal: controller.signal,
+          });
           if (!response.ok) throw new Error(String(response.status));
           const next = ((await response.json()) as { updater: UpdaterStatus | null }).updater;
-          if (stopped) return;
+          if (controller.signal.aborted) return;
           const step = nextPollStep(next, sawDown);
           if (step === "reload") window.location.reload();
           else if (step === "wait") {
@@ -44,14 +47,14 @@ export function UpdateNowButton({ tag, initial }: { tag: string | null; initial:
             setStatus(next);
           }
         } catch {
-          if (stopped) return;
+          if (controller.signal.aborted) return;
           sawDown = true;
           setMessage("正在重启…");
         }
       })();
     }, 3000);
     return () => {
-      stopped = true;
+      controller.abort();
       clearInterval(timer);
     };
   }, [running]);

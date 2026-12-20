@@ -65,6 +65,7 @@ export class AssrtSubtitleProvider {
     try {
       body = await this.fetchJson(url);
     } catch {
+      // 契约：字幕搜索失败返回 []，不阻断主流程
       return [];
     }
     if (!isRecord(body) || body["status"] !== 0) return [];
@@ -109,6 +110,7 @@ export class AssrtSubtitleProvider {
     try {
       body = await this.fetchJson(url);
     } catch {
+      // 契约：字幕详情拉取失败返回 []，不阻断主流程
       return [];
     }
     if (!isRecord(body) || body["status"] !== 0) return [];

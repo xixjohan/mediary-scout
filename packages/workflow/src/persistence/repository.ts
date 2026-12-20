@@ -76,8 +76,10 @@ import { InMemoryReverseScanStore } from "./in-memory-reverse-scan.js";
 import { SqliteMediaLibraryRepository } from "./sqlite/sqlite-media-library.js";
 import { SQLITE_SCHEMA, upgradeMediaLibraryShape } from "./sqlite/sqlite-schema.js";
 import { AcquisitionOperationStore } from "./acquisition-operations.js";
-import Database from "better-sqlite3";
+import { createNativeRequire } from "../domain/native-require.js";
+import type Database from "better-sqlite3";
 import { hasIncompleteEpisodeStates, syncSeasonAgainstMetadata } from "../execution/season-sync.js";
+const createMemDb = (): Database.Database => new (createNativeRequire(import.meta.url)("better-sqlite3") as typeof Database)(":memory:");
 
 /**
  * Tree model: the value stored in `connected_storage_id` for the degenerate
@@ -698,16 +700,12 @@ function capturePolicySnapshot(
 
 export class InMemoryWorkflowRepository implements WorkflowRepository {
   public readonly mediaLibraryStore: SqliteMediaLibraryRepository = (() => {
-    const memDb = new Database(":memory:");
+    const memDb = createMemDb();
     memDb.exec(SQLITE_SCHEMA);
     upgradeMediaLibraryShape(memDb);
-    return new SqliteMediaLibraryRepository({
-      db: memDb,
-      now: () => new Date().toISOString(),
-      transaction: <T>(fn: () => T) => memDb.transaction(fn),
-    });
+    return new SqliteMediaLibraryRepository({ db: memDb, now: () => new Date().toISOString(), transaction: <T>(fn: () => T) => memDb.transaction(fn) });
   })();
-  public readonly acquisitionOperations: AcquisitionOperationStore = new AcquisitionOperationStore(new Database(":memory:"));
+  public readonly acquisitionOperations: AcquisitionOperationStore = new AcquisitionOperationStore(createMemDb());
   async syncTrackedSeasonForManualSearch(input: ManualSeasonSyncInput): Promise<TrackedSeasonState | null> {
     const run = this.workflowRuns.get(input.workflowRunId);
     if (!run || run.workflowRun.status !== "running" || run.season.id !== input.trackedSeasonId ||

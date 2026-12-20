@@ -27,7 +27,8 @@ async function queryTmdbCandidate(title: string, accountId: string) {
     const searchProvider = createTmdbSearchProvider(tmdbAccesses);
     const candidates = await searchProvider.searchMedia({ query: title, page: 1 });
     return candidates[0] ?? null;
-  } catch {
+  } catch (err) {
+    console.warn("[mcp-drive-media] TMDB candidate lookup failed:", err instanceof Error ? err.message : String(err));
     return null;
   }
 }

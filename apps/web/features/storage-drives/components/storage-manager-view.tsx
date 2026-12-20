@@ -116,7 +116,7 @@ function StorageEmptyState({
         >
           <RefreshCw size={16} /> 刷新检测
         </button>
-        <Link href="/settings" className="storage-btn primary">
+        <Link href="/settings" prefetch={false} className="storage-btn primary">
           前往网盘设置
         </Link>
       </div>

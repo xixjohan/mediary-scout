@@ -68,19 +68,21 @@ export function SubscriptionPolicyPanel({ tmdbId, mediaType, seasonNumbers = [] 
   }, []);
 
   useEffect(() => {
-    let alive = true;
-    fetch(`/api/titles/subscription-policy?tmdbId=${tmdbId}&mediaType=${mediaType}`)
+    const controller = new AbortController();
+    fetch(`/api/titles/subscription-policy?tmdbId=${tmdbId}&mediaType=${mediaType}`, {
+      signal: controller.signal,
+    })
       .then(async (response) => {
         const body: unknown = await response.json().catch(() => null);
         return mapPolicyLoadResponse(response.status, body);
       })
       .then((loaded) => {
-        if (!alive || touchedRef.current || loaded === null) return;
+        if (controller.signal.aborted || touchedRef.current || loaded === null) return;
         setDraft(loaded);
         setSaved(loaded);
       })
       .catch(() => {});
-    return () => { alive = false; };
+    return () => controller.abort();
   }, [tmdbId, mediaType]);
 
   const applyLoaded = useCallback((loaded: PolicyDraft) => {

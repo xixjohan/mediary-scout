@@ -34,7 +34,7 @@ export function PageAccessDenied({
               {isLogin ? "前往登录" : "回到首页"}
             </Link>
             {!isLogin ? (
-              <Link className="btn btn-secondary" href="/activity">
+              <Link className="btn btn-secondary" href="/activity" prefetch={false}>
                 查看活动
               </Link>
             ) : null}

@@ -41,11 +41,19 @@ export default function LoginPage() {
   const [bootstrapLoaded, setBootstrapLoaded] = useState(false);
 
   useEffect(() => {
-    fetch("/api/auth/bootstrap")
+    const controller = new AbortController();
+    fetch("/api/auth/bootstrap", { signal: controller.signal })
       .then((res) => res.json())
-      .then((data) => setBootstrap(data))
-      .catch(() => setBootstrap(null))
-      .finally(() => setBootstrapLoaded(true));
+      .then((data) => {
+        if (!controller.signal.aborted) setBootstrap(data);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setBootstrap(null);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setBootstrapLoaded(true);
+      });
+    return () => controller.abort();
   }, []);
 
   const claiming = bootstrap?.needsClaim === true;

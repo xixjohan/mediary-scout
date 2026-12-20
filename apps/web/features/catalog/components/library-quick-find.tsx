@@ -154,7 +154,7 @@ export function LibraryQuickFind({
             <h1>我的订阅</h1>
           ) : (
             <h1>
-              <Link href={`${workspaceBasePath(storageId)}?tab=library`} style={{ marginRight: 12, opacity: 0.6 }}>
+              <Link href={`${workspaceBasePath(storageId)}?tab=library`} prefetch={false} style={{ marginRight: 12, opacity: 0.6 }}>
                 ‹
               </Link>
               {typeLabel}
@@ -380,7 +380,7 @@ function CategoryRow({
   }
   return (
     <div className="category-section">
-      <Link className="category-header" href={`${workspaceBasePath(storageId)}?tab=library&type=${type}&filter=all`}>
+      <Link className="category-header" href={`${workspaceBasePath(storageId)}?tab=library&type=${type}&filter=all`} prefetch={false}>
         <h2>
           {label} {count}
         </h2>

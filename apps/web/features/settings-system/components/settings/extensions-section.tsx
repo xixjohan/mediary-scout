@@ -54,6 +54,7 @@ export async function ExtensionsSection() {
         <div style={{ marginTop: "0.75rem" }}>
           <Link
             href="/settings/extensions"
+            prefetch={false}
             className="secondary-button"
             style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "0.4rem" }}
           >

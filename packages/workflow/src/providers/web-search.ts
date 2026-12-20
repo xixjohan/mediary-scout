@@ -55,6 +55,7 @@ export function isDeepSeekEndpoint(baseURL: string | undefined): boolean {
   try {
     host = new URL(baseURL.trim()).hostname.toLowerCase();
   } catch {
+    // 非法 URL 显然不是 DeepSeek 官方端点
     return false;
   }
   return host === "api.deepseek.com" || host.endsWith(".deepseek.com");
@@ -106,6 +107,7 @@ function parseParallelPayload(text: string): WebSearchHit[] {
         return url ? [{ title, url, snippet }] : [];
       });
     } catch {
+      // 非 JSON 响应交由调用方按纯文本证据处理
       return null;
     }
   };

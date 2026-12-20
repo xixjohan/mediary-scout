@@ -123,7 +123,8 @@ async function resolveSeriesSeasonAdoption(params: {
       mediaKind: "tv",
       seasonNum,
     };
-  } catch {
+  } catch (err) {
+    console.warn("[storage-adopt] TMDB TV metadata lookup failed:", err instanceof Error ? err.message : String(err));
     return null;
   }
 }

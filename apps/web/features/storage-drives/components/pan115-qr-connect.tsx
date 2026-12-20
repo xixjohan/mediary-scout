@@ -53,7 +53,10 @@ export function Pan115QrConnect() {
     setPhase("loading");
     setMessage("");
     try {
-      const response = await fetch("/api/115/qrcode", { method: "POST" });
+      const response = await fetch("/api/115/qrcode", {
+        method: "POST",
+        signal: AbortSignal.timeout(15_000),
+      });
       const data = (await response.json()) as { ok: boolean; session?: Session; error?: string };
       if (!data.ok || !data.session) {
         throw new Error(data.error ?? "无法获取二维码");
@@ -79,7 +82,9 @@ export function Pan115QrConnect() {
       });
       let status = "waiting";
       try {
-        const response = await fetch(`/api/115/qrcode/status?${query.toString()}`);
+        const response = await fetch(`/api/115/qrcode/status?${query.toString()}`, {
+          signal: AbortSignal.timeout(25_000),
+        });
         const data = (await response.json()) as { ok: boolean; status?: string };
         if (data.ok && data.status) {
           status = data.status;

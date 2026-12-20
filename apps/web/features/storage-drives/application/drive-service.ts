@@ -929,8 +929,8 @@ export async function workerHasConfiguredDrive(): Promise<boolean> {
   }
   try {
     return await getWorkflowRepository().hasAnyConnectedStorage();
-  } catch {
-    return false;
+  } catch (err) {
+    console.warn("[drive-service] workerHasConfiguredDrive check failed:", err instanceof Error ? err.message : String(err)); return false;
   }
 }
 

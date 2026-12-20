@@ -110,7 +110,9 @@ export async function resolveTitles(input: ResolveTitlesInput): Promise<string[]
       abortSignal: deadline,
     });
     return parseResolvedTitles(result.text, limit);
-  } catch {
+  } catch (err) {
+    // 语义解析超时/异常回退为空列表，交由关键词检索兜底
+    console.warn("[natural-language-search] LLM title resolution failed:", err instanceof Error ? err.message : String(err));
     return [];
   }
 }

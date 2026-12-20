@@ -59,22 +59,27 @@ export function UserManagementView() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [usersRes, rolesRes] = await Promise.all([
-        fetch("/api/settings/users"),
-        fetch("/api/settings/roles"),
+      const [usersResult, rolesResult] = await Promise.allSettled([
+        fetch("/api/settings/users", { signal: AbortSignal.timeout(15_000) }),
+        fetch("/api/settings/roles", { signal: AbortSignal.timeout(15_000) }),
       ]);
 
-      if (usersRes.ok) {
-        const usersData = await usersRes.json();
-        setUsers(usersData);
+      if (usersResult.status === "fulfilled") {
+        const usersRes = usersResult.value;
+        if (usersRes.ok) {
+          setUsers(await usersRes.json());
+        } else {
+          const err = await usersRes.json().catch(() => null);
+          flash(err?.error || "加载用户列表失败", true);
+        }
       } else {
-        const err = await usersRes.json().catch(() => null);
-        flash(err?.error || "加载用户列表失败", true);
+        flash("加载用户列表失败: " + String(usersResult.reason), true);
       }
 
-      if (rolesRes.ok) {
-        const rolesData = await rolesRes.json();
-        setRoles(rolesData);
+      if (rolesResult.status === "fulfilled" && rolesResult.value.ok) {
+        setRoles(await rolesResult.value.json());
+      } else if (rolesResult.status === "rejected") {
+        flash("加载角色列表失败: " + String(rolesResult.reason), true);
       }
     } catch (e) {
       flash(String(e), true);

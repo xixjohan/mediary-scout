@@ -164,6 +164,7 @@ export async function resolveBearerAccountId(
     const claims = await verifyToken(token, await getJwtSecret());
     return claims.sub;
   } catch {
+    // 无效或过期 Bearer JWT 一律视作未认证
     return null;
   }
 }

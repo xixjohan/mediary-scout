@@ -39,20 +39,20 @@ export function PolicyTemplateTools({ draft, onApply, toPolicy }: PolicyTemplate
   const busy = action !== null && action !== "load";
 
   useEffect(() => {
-    let alive = true;
-    fetch("/api/titles/subscription-policy/templates")
+    const controller = new AbortController();
+    fetch("/api/titles/subscription-policy/templates", { signal: controller.signal })
       .then((response) => response.json())
       .then((body: unknown) => {
-        if (!alive) return;
+        if (controller.signal.aborted) return;
         if (typeof body !== "object" || body === null || !Array.isArray((body as Record<string, unknown>)["templates"])) {
           setTemplates([]);
           return;
         }
         setTemplates((body as { templates: PolicyTemplate[] }).templates);
       })
-      .catch(() => { if (alive) setMessage("模板列表暂时不可用"); })
-      .finally(() => { if (alive) setAction(null); });
-    return () => { alive = false; };
+      .catch(() => { if (!controller.signal.aborted) setMessage("模板列表暂时不可用"); })
+      .finally(() => { if (!controller.signal.aborted) setAction(null); });
+    return () => controller.abort();
   }, []);
 
   const applySelected = () => {

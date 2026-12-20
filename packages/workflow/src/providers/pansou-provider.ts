@@ -1,3 +1,4 @@
+import { BoundedTtlMap } from "@media-track/shared";
 import { SingleFlight } from "../strm/single-flight.js";
 import { parseGuangYaShareUrl } from "../storage/guangya-client.js";
 import { parseQuarkShareUrl, parseUcShareUrl } from "../storage/quark-storage-executor.js";
@@ -148,7 +149,10 @@ const TOKEN_REFRESH_MARGIN_MS = 5 * 60_000;
 /** fish2018/pansou api/router.go：登录/登出/health 是公开路径，其余全要 Bearer。 */
 const PANSOU_LOGIN_PATH = "/api/auth/login";
 
-const defaultTokenCache = new Map<string, PanSouCachedToken>();
+const defaultTokenCache = new BoundedTtlMap<string, PanSouCachedToken>({
+  maxEntries: 64,
+  ttlMs: 24 * 60 * 60_000,
+});
 const loginFlights = new WeakMap<PanSouTokenCache, SingleFlight<PanSouCachedToken>>();
 
 function getLoginFlight(cache: PanSouTokenCache): SingleFlight<PanSouCachedToken> {

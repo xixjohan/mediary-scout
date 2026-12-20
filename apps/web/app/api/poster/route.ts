@@ -25,6 +25,7 @@ function parseAllowedPosterUrl(raw: string | null): URL | null {
     if (!ALLOWED_POSTER_HOST.test(parsed.hostname)) return null;
     return parsed;
   } catch {
+    // 非法 URL 直接拒绝，走占位图回退
     return null;
   }
 }

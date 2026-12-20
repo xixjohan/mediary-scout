@@ -175,33 +175,38 @@ export function SubscriptionModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    fetch("/api/storage/drives")
+    const controller = new AbortController();
+    fetch("/api/storage/drives", { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { drives?: ConnectedDriveSummary[] } | null) => {
+        if (controller.signal.aborted) return;
         if (data?.drives && data.drives.length > 0) {
           setDrives(data.drives);
           setSelectedStorageId((current) => current || initialStorageId || data.drives![0]!.id);
         }
       })
       .catch(() => {});
+    return () => controller.abort();
   }, [isOpen, initialStorageId]);
 
   useEffect(() => {
     if (!isOpen) return;
-    let alive = true;
+    const controller = new AbortController();
     touchedRef.current = false;
-    fetch(`/api/titles/subscription-policy?tmdbId=${tmdbId}&mediaType=${mediaType}`)
+    fetch(`/api/titles/subscription-policy?tmdbId=${tmdbId}&mediaType=${mediaType}`, {
+      signal: controller.signal,
+    })
       .then(async (res) => {
         const body: unknown = await res.json().catch(() => null);
         return mapPolicyLoadResponse(res.status, body);
       })
       .then((loaded) => {
-        if (!alive || loaded === null || touchedRef.current) return;
+        if (controller.signal.aborted || loaded === null || touchedRef.current) return;
         setDraft((prev) => mergeLoadedPolicy(prev, loaded));
         setActivePreset("custom");
       })
       .catch(() => {});
-    return () => { alive = false; };
+    return () => controller.abort();
   }, [isOpen, tmdbId, mediaType]);
 
   const invalidatePreview = () => {
