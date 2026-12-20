@@ -143,6 +143,7 @@ export function readLocalReleaseNotes(tag: string): string | null {
       if (existsSync(p)) return readFileSync(p, "utf-8");
     }
   } catch {
+    // Expected: local release-notes file is optional in containerized deployments.
     return null;
   }
   return null;
@@ -251,7 +252,8 @@ export function loadLocalReleaseFeed(): ReleaseEntry[] {
     }
 
     return entries.sort((a, b) => compareReleaseTags(b.tag, a.tag));
-  } catch {
+  } catch (error) {
+    console.warn("[release-feed] failed to load release entries", error);
     return [];
   }
 }

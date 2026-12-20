@@ -12,7 +12,8 @@ export class ExternalMcpServerStore {
     try {
       const parsed = JSON.parse(raw);
       return Array.isArray(parsed) ? parsed : [];
-    } catch {
+    } catch (error) {
+      console.warn("[mcp-server-store] malformed stored MCP config JSON; returning empty list", error);
       return [];
     }
   }

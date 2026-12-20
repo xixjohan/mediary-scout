@@ -164,7 +164,8 @@ export async function getAgentModelForSearch(
   if (llmConfigError(resolved)) return null;
   try {
     return createAgentModel(resolved);
-  } catch {
+  } catch (error) {
+    console.warn("[settings-readers] failed to initialize configured agent model", error);
     return null;
   }
 }

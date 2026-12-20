@@ -20,6 +20,7 @@ export function isPlaybackMetricsEnabled(): boolean {
   try {
     return window.localStorage.getItem(ENABLED_KEY) === "1";
   } catch {
+    // Expected: localStorage unavailable in restricted browser contexts.
     return false;
   }
 }

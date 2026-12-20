@@ -56,6 +56,7 @@ function formatStepTime(isoString?: string): string | undefined {
     const seconds = String(d.getSeconds()).padStart(2, "0");
     return `${hours}:${minutes}:${seconds}`;
   } catch {
+    // Expected: invalid date strings return undefined for display fallback.
     return undefined;
   }
 }

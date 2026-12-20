@@ -40,7 +40,8 @@ export class ExtensionManager {
         }
       }
       return entities;
-    } catch {
+    } catch (error) {
+      console.warn("[extension-manager] failed to scan extension directory", error);
       return [];
     }
   }

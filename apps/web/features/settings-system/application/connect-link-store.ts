@@ -85,6 +85,7 @@ export async function getConnectLinkPending(): Promise<ConnectLinkPending | null
     }
     return { email, pollSecret, verifyCode, expiresAt } as ConnectLinkPending;
   } catch {
+    // Expected: invalid cached JSON or restricted storage returns null.
     return null;
   }
 }
@@ -111,6 +112,7 @@ export async function getConnectPendingOrder(): Promise<ConnectPendingOrder | nu
     if ([orderId, checkoutUrl].some((field) => typeof field !== "string" || field.trim() === "")) return null;
     return { orderId, checkoutUrl } as ConnectPendingOrder;
   } catch {
+    // Expected: invalid cached JSON or restricted storage returns null.
     return null;
   }
 }

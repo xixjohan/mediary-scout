@@ -55,7 +55,7 @@ const BIGINT_ID_FIELDS =
 export function parseTianyiJson(text: string): unknown {
   try {
     return JSON.parse(text.replace(BIGINT_ID_FIELDS, '"$1":"$2"'));
-  } catch {
+  } catch { /* Expected: non-JSON response bodies return null for upstream error handling. */
     return null;
   }
 }

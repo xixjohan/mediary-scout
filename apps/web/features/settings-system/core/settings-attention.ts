@@ -183,6 +183,7 @@ export function parseAttentionTimeMap(raw: string | null | undefined): Record<st
   try {
     parsed = JSON.parse(raw);
   } catch {
+    // Expected: invalid JSON in dismissed-attention storage falls back to empty map.
     return {};
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};

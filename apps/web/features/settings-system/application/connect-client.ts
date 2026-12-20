@@ -313,6 +313,7 @@ function isCheckout(value: unknown): value is { checkoutUrl: string; orderId: st
     const url = new URL(value.checkoutUrl);
     return url.protocol === "http:" || url.protocol === "https:";
   } catch {
+    // Expected: malformed checkoutUrl fails validation predicate.
     return false;
   }
 }

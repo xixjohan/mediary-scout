@@ -40,7 +40,8 @@ export async function WorkspaceSwitcherLoader({
       "/",
     ).map((item) => ({ id: item.id, href: item.href, label: item.label, frozen: item.frozen, provider: item.provider }));
     return <WorkspaceSwitcher tabs={tabs} initialActiveId={activeStorageId} />;
-  } catch {
+  } catch (error) {
+    console.warn("[workspace-switcher-loader] failed to load workspace tabs", error);
     return null;
   }
 }

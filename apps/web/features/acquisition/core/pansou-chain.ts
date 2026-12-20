@@ -35,7 +35,8 @@ function readSecret(
   try {
     const plain = decryptSecret(stored).trim();
     return plain ? plain : undefined;
-  } catch {
+  } catch (error) {
+    console.warn("[pansou-chain] failed to decrypt stored secret; treating as unset", error);
     return undefined;
   }
 }

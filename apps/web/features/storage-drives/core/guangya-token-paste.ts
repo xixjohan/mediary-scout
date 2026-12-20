@@ -65,6 +65,7 @@ export function parseTokenPaste(raw: string): { accessToken: string; refreshToke
   try {
     parsed = JSON.parse(trimmed);
   } catch {
+    // Expected: non-JSON paste input returns null so caller tries raw token format.
     return null;
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {

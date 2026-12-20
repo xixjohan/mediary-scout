@@ -103,19 +103,25 @@ export class AudioGainPipeline {
     if (this.sourceNode) {
       try {
         this.sourceNode.disconnect();
-      } catch {}
+      } catch {
+        // Expected: Web Audio node may already be disconnected during teardown.
+      }
       this.sourceNode = null;
     }
     if (this.compressorNode) {
       try {
         this.compressorNode.disconnect();
-      } catch {}
+      } catch {
+        // Expected: Web Audio node may already be disconnected during teardown.
+      }
       this.compressorNode = null;
     }
     if (this.gainNode) {
       try {
         this.gainNode.disconnect();
-      } catch {}
+      } catch {
+        // Expected: Web Audio node may already be disconnected during teardown.
+      }
       this.gainNode = null;
     }
     if (this.audioCtx) {
@@ -123,7 +129,9 @@ export class AudioGainPipeline {
         if (this.audioCtx.state !== "closed") {
           void this.audioCtx.close();
         }
-      } catch {}
+      } catch {
+        // Expected: AudioContext may already be closed during unmount.
+      }
       this.audioCtx = null;
     }
     this.videoElement = null;

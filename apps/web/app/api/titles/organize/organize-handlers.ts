@@ -177,7 +177,9 @@ export async function reconcileTvSeasonDirectories(input: {
     let showChildren: Array<{ id: string; name: string }> = [];
     try {
       showChildren = await input.storage.listChildDirectories(input.showDirectoryId);
-    } catch {}
+    } catch (error) {
+      console.warn("[organize] listChildDirectories failed; falling back to currentSeasonNumber", error);
+    }
     let seasonDirs = showChildren.filter((d: { name: string }) => /^Season\s+\d+$/i.test(d.name));
 
     if (seasonDirs.length === 0 && input.currentSeasonNumber !== undefined) {
@@ -190,7 +192,9 @@ export async function reconcileTvSeasonDirectories(input: {
       if (target?.seasons) {
         targetSeasons = target.seasons;
       }
-    } catch {}
+    } catch (error) {
+      console.warn("[organize] seriesTargetFor failed; continuing without TMDB season targets", error);
+    }
 
     for (const seasonDir of seasonDirs) {
       const match = /^Season\s+(\d+)$/i.exec(seasonDir.name);

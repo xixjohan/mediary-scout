@@ -55,6 +55,7 @@ export function parsePlayUrlTarget(url: string): { taskId: string; fileId: strin
   try {
     return { taskId: decodeURIComponent(match[1]), fileId: decodeURIComponent(match[2]) };
   } catch {
+    // Expected: malformed percent-encoding returns null so caller ignores URL.
     return null;
   }
 }

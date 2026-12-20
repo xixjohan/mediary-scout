@@ -44,7 +44,8 @@ export class ApiKeyV2Store {
     try {
       const parsed = JSON.parse(raw);
       return Array.isArray(parsed) ? parsed : [];
-    } catch {
+    } catch (error) {
+      console.warn("[api-key-v2-store] malformed stored API key JSON; returning empty list", error);
       return [];
     }
   }

@@ -145,7 +145,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Clear sensitive local data
       try {
         sessionStorage.clear();
-      } catch {}
+      } catch {
+        // Expected: sessionStorage may be blocked in restricted browser contexts.
+      }
       window.location.href = "/login";
     }
   }, []);

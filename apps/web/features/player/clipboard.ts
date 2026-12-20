@@ -49,6 +49,7 @@ function execCommandCopy(text: string): boolean {
     textarea.setSelectionRange(0, text.length);
     return document.execCommand("copy");
   } catch {
+    // Expected: execCommand fallback may be blocked by browser permissions.
     return false;
   } finally {
     document.body.removeChild(textarea);

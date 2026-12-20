@@ -523,7 +523,9 @@ export function MediaryPlayerCore({
         unregisterPlayerApi(playerRef.current);
         try {
           playerRef.current.destroy(false);
-        } catch {}
+        } catch {
+          // Expected: player instance may already be torn down on unmount.
+        }
         playerRef.current = null;
       }
       // 退出时清掉全屏修正类，避免影响其它页面。

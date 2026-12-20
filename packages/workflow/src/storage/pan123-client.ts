@@ -70,7 +70,7 @@ const BIGINT_ID_FIELDS =
 export function parsePan123Json(text: string): unknown {
   try {
     return JSON.parse(text.replace(BIGINT_ID_FIELDS, '"$1":"$2"'));
-  } catch {
+  } catch { /* Expected: non-JSON response bodies return null for upstream error handling. */
     return null;
   }
 }
@@ -114,7 +114,7 @@ export function parsePan123Uid(token: string): string | null {
     );
     const id = payload?.id;
     return id != null && String(id).trim() ? String(id) : null;
-  } catch {
+  } catch { /* Expected: non-JWT or malformed token returns null UID. */
     return null;
   }
 }

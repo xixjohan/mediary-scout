@@ -106,6 +106,7 @@ function hostnameOf(url: string): string {
   try {
     return new URL(url).hostname.toLowerCase().replace(/^\[|\]$/g, "");
   } catch {
+    // Expected: malformed URL yields empty hostname string.
     return "";
   }
 }

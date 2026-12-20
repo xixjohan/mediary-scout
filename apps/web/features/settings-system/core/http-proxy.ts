@@ -217,6 +217,7 @@ export function matchesNoProxyCidr(origin: string | URL, noProxy: string): boole
   try {
     url = origin instanceof URL ? origin : new URL(origin);
   } catch {
+    // Expected: malformed origin URL cannot match NO_PROXY CIDR.
     return false;
   }
 
@@ -316,6 +317,7 @@ function matchesNoProxyHostname(origin: string | URL, noProxy: string): boolean 
     const url = origin instanceof URL ? origin : new URL(origin);
     return isHostExcluded(url.hostname, noProxy);
   } catch {
+    // Expected: malformed origin URL cannot match NO_PROXY hostname.
     return false;
   }
 }

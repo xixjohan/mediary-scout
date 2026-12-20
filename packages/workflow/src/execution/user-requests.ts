@@ -116,6 +116,7 @@ export function readTransferFate(value: unknown): { kept: number; thrownAway: nu
     try {
       parsed = JSON.parse(value) as unknown;
     } catch {
+      // Expected: malformed JSON payload returns undefined for caller validation.
       return undefined;
     }
   }
@@ -414,6 +415,7 @@ function parseReply(text: string | null | undefined): UserMessageReply | null {
   try {
     return JSON.parse(text) as UserMessageReply;
   } catch {
+    // Expected: malformed reply JSON is treated as absent.
     return null;
   }
 }
@@ -424,6 +426,7 @@ function parseJsonArray(text: string | null | undefined): string[] {
     const value: unknown = JSON.parse(text);
     return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
   } catch {
+    // Expected: malformed string-array JSON falls back to empty array.
     return [];
   }
 }

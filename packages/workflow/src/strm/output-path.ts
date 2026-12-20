@@ -107,6 +107,7 @@ export function isValidStrmOutputPath(value: string): boolean {
     resolveStrmOutputPath(value);
     return true;
   } catch {
+    // Expected: validation predicate converts path errors to false.
     return false;
   }
 }

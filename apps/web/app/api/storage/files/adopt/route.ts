@@ -248,7 +248,9 @@ async function resolveTvSeasonMetadata(
       const latest = targetSeason.latestAiredEpisode || total;
       return { totalEpisodes: total, latestAired: latest };
     }
-  } catch {}
+  } catch (error) {
+    console.warn("[adopt] seriesTargetFor failed; falling back to episode count estimate", error);
+  }
   const fallback = Math.max(directCount, 12);
   return { totalEpisodes: fallback, latestAired: fallback };
 }

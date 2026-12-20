@@ -54,6 +54,7 @@ async function readCommitFromGit(): Promise<string | null> {
     });
     return normalizeCommit(stdout);
   } catch {
+    // Expected: git may be unavailable or outside a repo inside standalone container builds.
     return null;
   }
 }

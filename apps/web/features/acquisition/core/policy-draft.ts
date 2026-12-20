@@ -261,6 +261,7 @@ function compiles(pattern: string): boolean {
     new RegExp(pattern, "i");
     return true;
   } catch {
+    // Expected: invalid user regex pattern is reported as non-compiling.
     return false;
   }
 }

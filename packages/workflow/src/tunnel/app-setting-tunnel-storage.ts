@@ -12,7 +12,8 @@ export class AppSettingTunnelStorage implements IFrpTunnelStorage {
     try {
       const parsed = JSON.parse(raw);
       return Array.isArray(parsed) ? parsed : [];
-    } catch {
+    } catch (error) {
+      console.warn("[app-setting-tunnel-storage] malformed stored tunnel JSON; returning empty list", error);
       return [];
     }
   }

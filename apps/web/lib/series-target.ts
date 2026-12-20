@@ -36,7 +36,8 @@ export async function loadSeriesTargetWithCache(
   let value: PreparedSeriesTarget | null;
   try {
     value = await fetchTarget(tmdbId);
-  } catch {
+  } catch (error) {
+    console.warn(`[series-target] failed to fetch TMDB target for ${tmdbId}`, error);
     return null;
   }
   try {

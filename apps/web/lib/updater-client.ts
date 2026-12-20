@@ -61,6 +61,7 @@ async function readToken(stateDir: string): Promise<string | null> {
   try {
     return (await readFile(join(stateDir, "token"), "utf8")).trim() || null;
   } catch {
+    // Expected: updater token file does not exist when updater sidecar is disabled.
     return null;
   }
 }
@@ -94,7 +95,8 @@ export async function getUpdaterStatus(options: ClientOptions = {}): Promise<Upd
     if (!response.ok) return null;
     const body: unknown = await response.json();
     return isUpdaterStatus(body) ? body : null;
-  } catch {
+  } catch (error) {
+    console.warn("[updater-client] failed to fetch updater status", error);
     return null;
   }
 }

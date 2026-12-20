@@ -19,7 +19,8 @@ export async function AccountIdentityLoader({ storageId }: { storageId?: string 
         storageId={storageId}
       />
     );
-  } catch {
+  } catch (error) {
+    console.warn("[account-identity-loader] failed to load account summary", error);
     return null;
   }
 }

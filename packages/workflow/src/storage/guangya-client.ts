@@ -114,6 +114,7 @@ export function parseGuangYaUid(accessToken: string): string | null {
     const sub = recordValue(payload, "sub");
     return typeof sub === "string" && sub.length > 0 ? sub : null;
   } catch {
+    // Expected: non-JWT or malformed token returns null UID.
     return null;
   }
 }

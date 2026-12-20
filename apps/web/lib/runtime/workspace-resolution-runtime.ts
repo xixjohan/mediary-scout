@@ -16,6 +16,7 @@ export async function getActiveWorkspaceCookie(): Promise<string | undefined> {
     const cookieStore = await cookies();
     return cookieStore.get(WORKSPACE_COOKIE_NAME)?.value;
   } catch {
+    // Expected: next/headers cookies() throws outside a Server Component / Route Handler context.
     return undefined;
   }
 }

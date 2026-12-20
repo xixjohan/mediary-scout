@@ -7,6 +7,7 @@ export function getLastSeen(): string {
   try {
     return localStorage.getItem(LAST_SEEN_KEY) ?? "";
   } catch {
+    // Expected: localStorage unavailable during SSR or restricted browser contexts.
     return "";
   }
 }

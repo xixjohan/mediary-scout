@@ -300,6 +300,7 @@ function isAllowedRedirectHost(url: string, allowed: string[]): boolean {
   try {
     parsed = new URL(url);
   } catch {
+    // Expected: malformed redirect URL is rejected by allowlist check.
     return false;
   }
   if (parsed.protocol !== "https:") return false;

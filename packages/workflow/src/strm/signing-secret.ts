@@ -81,6 +81,7 @@ export function hasStrmSigningSecret(): boolean {
     resolveStrmSigningSecret();
     return true;
   } catch {
+    // Expected: availability check converts missing-secret error to false.
     return false;
   }
 }

@@ -133,6 +133,7 @@ function hasAdvertisedTools(calls: unknown[], body: BodyInit | null | undefined)
       return typeof name === "string" && advertised.has(name) && typeof fn?.["arguments"] === "string";
     });
   } catch {
+    // Expected: malformed tool-call payload JSON fails structural validation.
     return false;
   }
 }

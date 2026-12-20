@@ -77,7 +77,8 @@ export class ExtensionMementoEditor {
         .sort((a, b) => b.timestamp - a.timestamp);
 
       return matched;
-    } catch {
+    } catch (error) {
+      console.warn("[memento-editor] failed to read memento entries", error);
       return [];
     }
   }

@@ -312,7 +312,9 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
         if (heartbeat) clearInterval(heartbeat);
         try {
           controller.close();
-        } catch {}
+        } catch {
+          // Expected: SSE stream controller may already be closed by client disconnect.
+        }
       }
 
       const send = (payload: string) => {

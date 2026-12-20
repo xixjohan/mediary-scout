@@ -36,7 +36,10 @@ async function resolveVideoFiles(
   try {
     const parsed = JSON.parse(discoveredFilesJson);
     if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-  } catch {}
+  } catch (error) {
+    // Expected when cached JSON is empty or malformed; falls back to live directory listing.
+    console.warn("[scan-review] invalid discovered_files_json; falling back to live listing", error);
+  }
   if (!fileManager) return [];
   const listing = await fileManager.listDirectory(folderId);
   return listing.items
@@ -57,7 +60,9 @@ async function adoptTvItemFromReview(params: {
   try {
     const target = await seriesTargetFor(titleObj.tmdbId);
     targetSeason = target?.seasons.find((s) => s.seasonNumber === 1);
-  } catch {}
+  } catch (error) {
+    console.warn("[scan-review] seriesTargetFor failed; continuing without TMDB season target", error);
+  }
 
   const existingEpisodes: ExistingEpisodeItem[] = [];
   for (const v of videoFiles) {

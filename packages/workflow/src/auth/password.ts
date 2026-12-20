@@ -32,6 +32,7 @@ export async function verifyPassword(plain: string, stored: string): Promise<boo
     salt = Buffer.from(parts[1]!, "hex");
     expected = Buffer.from(parts[2]!, "hex");
   } catch {
+    // Expected: malformed hex salt/hash fails password verification cleanly.
     return false;
   }
   if (salt.length === 0 || expected.length !== KEY_LENGTH) {

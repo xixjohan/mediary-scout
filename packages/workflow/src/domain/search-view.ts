@@ -460,7 +460,8 @@ async function safeSearch(
     const found = await input.provider.searchMedia({ query: normalized });
     await input.cache.set(normalized, found);
     return found;
-  } catch {
+  } catch (error) {
+    console.warn(`[search-view] provider.searchMedia failed for "${normalized}"`, error);
     return null;
   }
 }

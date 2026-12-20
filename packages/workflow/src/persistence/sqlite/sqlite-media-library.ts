@@ -133,7 +133,8 @@ export interface MediaItemListQuery {
 function parseGenres(val: unknown): string[] {
   try {
     return JSON.parse(String(val || "[]")) as string[];
-  } catch {
+  } catch (error) {
+    console.warn("[sqlite-media-library] malformed genres JSON; returning empty array", error);
     return [];
   }
 }

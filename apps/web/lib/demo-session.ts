@@ -29,6 +29,7 @@ function defaultStorage(): StorageLike | null {
   try {
     return window.sessionStorage;
   } catch {
+    // Expected: sessionStorage unavailable in restricted browser contexts.
     return null;
   }
 }
@@ -64,6 +65,7 @@ export function listDemoAcquisitions(
     }
     return parsed.filter(isEntry);
   } catch {
+    // Expected: corrupted demo sessionStorage JSON resets to empty list.
     return [];
   }
 }
@@ -193,6 +195,7 @@ export function listDemoInProgress(
     }
     return parsed.filter(isInProgressEntry);
   } catch {
+    // Expected: corrupted demo in-progress JSON resets to empty list.
     return [];
   }
 }

@@ -35,6 +35,7 @@ export async function readLandedSize(
     }
     return fileCount > 0 ? { fileCount, totalBytes } : undefined;
   } catch {
+    // Expected: optional landed-size inspection cannot fail acquisition outcome.
     return undefined;
   }
 }

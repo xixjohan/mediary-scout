@@ -21,6 +21,7 @@ export function tunnelIdFromToken(token: string | null | undefined): string | nu
     const id = (value as { t?: unknown }).t;
     return normalizeTunnelId(id);
   } catch {
+    // Expected: invalid tunnel payload JSON returns null.
     return null;
   }
 }

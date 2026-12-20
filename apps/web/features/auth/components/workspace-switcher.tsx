@@ -41,6 +41,7 @@ function getClientWorkspaceCookie(): string | null {
     const match = document.cookie.match(new RegExp(`(?:^|; )${WORKSPACE_COOKIE_NAME}=([^;]*)`));
     return match && match[1] ? decodeURIComponent(match[1]) : null;
   } catch {
+    // Expected: malformed cookie value or restricted document.cookie access.
     return null;
   }
 }
