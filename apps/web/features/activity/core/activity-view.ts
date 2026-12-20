@@ -59,6 +59,8 @@ export interface ActivityActiveRun {
  *  against the runIds it observed active (see ActivityView.recentCompleted). */
 export interface ActivityCompletedItem {
   workflowRunId: string;
+  tmdbId?: number | null;
+  type?: MediaType | null;
   title: string;
   seasonLabel: string | null;
   status: NotificationReportStatus;
@@ -189,13 +191,16 @@ export async function getActivityView(input: {
   // poster from it (by tmdbId, falling back to title name) so 已完成 shows the
   // real poster instead of the text fallback.
   const trackedStates = await input.repository.listTrackedSeasonStates(scope);
-  const posterByTmdb = new Map<number, string>();
-  const posterByName = new Map<string, string>();
+  const metaByTmdb = new Map<number, { tmdbId: number; type: MediaType; posterPath: string | null }>();
+  const metaByName = new Map<string, { tmdbId: number; type: MediaType; posterPath: string | null }>();
   for (const state of trackedStates) {
-    if (state.title.posterPath) {
-      posterByTmdb.set(state.title.tmdbId, state.title.posterPath);
-      posterByName.set(state.title.title, state.title.posterPath);
-    }
+    const meta = {
+      tmdbId: state.title.tmdbId,
+      type: state.title.type,
+      posterPath: state.title.posterPath ?? null,
+    };
+    metaByTmdb.set(state.title.tmdbId, meta);
+    metaByName.set(state.title.title, meta);
   }
 
   // Queue positions: oldest-queued is position 1 (FIFO, matching the worker).
@@ -269,13 +274,16 @@ export async function getActivityView(input: {
   const recentCompleted: ActivityCompletedItem[] = eligibleNotifications.map((notification, index) => {
     const report = notification.report!;
     const size = landedSize(report);
-    const posterPath =
-      report.posterPath ??
-      (report.tmdbId != null ? posterByTmdb.get(report.tmdbId) : undefined) ??
-      posterByName.get(report.titleName) ??
-      null;
+    const meta =
+      (report.tmdbId != null ? metaByTmdb.get(report.tmdbId) : undefined) ??
+      metaByName.get(report.titleName);
+    const posterPath = report.posterPath ?? meta?.posterPath ?? null;
+    const tmdbId = report.tmdbId ?? meta?.tmdbId ?? null;
+    const type = report.mediaType ?? meta?.type ?? null;
     return {
       workflowRunId: notification.workflowRunId,
+      tmdbId,
+      type,
       title: report.titleName,
       seasonLabel: report.seasonLabel,
       status: report.status,

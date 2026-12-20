@@ -19,8 +19,9 @@ import {
   TriangleAlert,
   XCircle,
 } from "lucide-react";
-import type { NotificationEvent, NotificationReportStatus } from "@media-track/workflow";
+import type { MediaType, NotificationEvent, NotificationReportStatus } from "@media-track/workflow";
 import { landedSize } from "@media-track/workflow";
+import { showHref } from "@media-track/workflow/scope";
 import { NotificationsSeenMarker } from "../../components/layout/notifications-seen-marker";
 import { DemoSessionNotifications } from "../../components/demo/demo-session-notifications";
 import { AppSidebar } from "../../components/layout/app-sidebar";
@@ -131,7 +132,10 @@ async function NotificationsSurface({ searchParams }: { searchParams: Promise<{ 
         </div>
         <DemoSessionNotifications />
         <Suspense fallback={<FeedSkeleton />}>
-          <NotificationFeed connectedStorageId={workspace.connectedStorageId} />
+          <NotificationFeed
+            connectedStorageId={workspace.connectedStorageId}
+            activeStorageId={workspace.activeStorageId}
+          />
         </Suspense>
         <GitHubNameplate />
       </main>
@@ -139,7 +143,19 @@ async function NotificationsSurface({ searchParams }: { searchParams: Promise<{ 
   );
 }
 
-async function NotificationFeed({ connectedStorageId }: { connectedStorageId: string | null }) {
+interface NotificationMediaMeta {
+  tmdbId: number;
+  mediaType: MediaType;
+  posterPath: string | null;
+}
+
+async function NotificationFeed({
+  connectedStorageId,
+  activeStorageId,
+}: {
+  connectedStorageId: string | null;
+  activeStorageId?: string | undefined;
+}) {
   // SQLite reads + "today/yesterday" labels are request-time work; declare it
   // so the PPR shell stays static and this hole streams per request.
   await connection();
@@ -155,23 +171,32 @@ async function NotificationFeed({ connectedStorageId }: { connectedStorageId: st
     since: notificationWindowSince(),
   });
 
-  // Poster backfill: older notifications predate report.posterPath. Source the
-  // poster from the still-tracked title (by tmdbId, then name) so cards show a
-  // real poster instead of nothing.
+  // Backfill poster + detail-link metadata for older notifications that predate
+  // report.posterPath / report.tmdbId / report.mediaType.
   const trackedStates = await repository.listTrackedSeasonStates({ accountId, connectedStorageId });
-  const posterByTmdb = new Map<number, string>();
-  const posterByName = new Map<string, string>();
+  const metaByTmdb = new Map<number, NotificationMediaMeta>();
+  const metaByName = new Map<string, NotificationMediaMeta>();
   for (const state of trackedStates) {
-    if (state.title.posterPath) {
-      posterByTmdb.set(state.title.tmdbId, state.title.posterPath);
-      posterByName.set(state.title.title, state.title.posterPath);
-    }
+    const meta: NotificationMediaMeta = {
+      tmdbId: state.title.tmdbId,
+      mediaType: state.title.type,
+      posterPath: state.title.posterPath ?? null,
+    };
+    metaByTmdb.set(state.title.tmdbId, meta);
+    metaByName.set(state.title.title, meta);
   }
-  const fallbackPoster = (report: { posterPath?: string | null; tmdbId?: number; titleName: string }): string | null =>
-    report.posterPath ??
-    (report.tmdbId != null ? posterByTmdb.get(report.tmdbId) : undefined) ??
-    posterByName.get(report.titleName) ??
-    null;
+  const resolveTarget = (report: { posterPath?: string | null; tmdbId?: number; mediaType?: MediaType; titleName: string }) => {
+    const meta =
+      (report.tmdbId != null ? metaByTmdb.get(report.tmdbId) : undefined) ??
+      metaByName.get(report.titleName);
+    const tmdbId = report.tmdbId ?? meta?.tmdbId ?? null;
+    const mediaType = report.mediaType ?? meta?.mediaType;
+    const posterPath = report.posterPath ?? meta?.posterPath ?? null;
+    return {
+      posterPath,
+      href: tmdbId != null ? showHref(tmdbId, "library", activeStorageId, mediaType) : null,
+    };
+  };
 
   if (notifications.length === 0) {
     return (
@@ -195,13 +220,21 @@ async function NotificationFeed({ connectedStorageId }: { connectedStorageId: st
           <div className="feed-cards">
             {day.blocks.map((block) =>
               block.type === "routine" ? (
-                <RoutineCard key={block.id} items={block.items} time={block.time} />
+                <RoutineCard
+                  key={block.id}
+                  items={block.items}
+                  time={block.time}
+                  resolveHref={(item) => (item.report ? resolveTarget(item.report).href : null)}
+                />
               ) : (
                 <NotificationCard
                   key={block.id}
                   notification={block.notification}
                   fallbackPoster={
-                    block.notification.report ? fallbackPoster(block.notification.report) : null
+                    block.notification.report ? resolveTarget(block.notification.report).posterPath : null
+                  }
+                  detailHref={
+                    block.notification.report ? resolveTarget(block.notification.report).href : null
                   }
                 />
               ),
@@ -217,9 +250,11 @@ async function NotificationFeed({ connectedStorageId }: { connectedStorageId: st
 function NotificationCard({
   notification,
   fallbackPoster = null,
+  detailHref = null,
 }: {
   notification: NotificationEvent;
   fallbackPoster?: string | null;
+  detailHref?: string | null;
 }) {
   const icon = kindIcon[notification.kind] ?? { tone: "muted", icon: Bell };
   const KindIcon = icon.icon;
@@ -278,15 +313,28 @@ function NotificationCard({
   return (
     <article className={`feed-card${posterUrl ? " has-poster" : ""}`} data-created-at={notification.createdAt}>
       {posterUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img className="feed-poster" src={posterUrl} alt="" loading="lazy" />
+        detailHref ? (
+          <Link className="feed-media-link" href={detailHref} prefetch={false} aria-label={`查看 ${report.titleName} 详情`}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img className="feed-poster" src={posterUrl} alt="" loading="lazy" />
+          </Link>
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img className="feed-poster" src={posterUrl} alt="" loading="lazy" />
+        )
       ) : null}
       <div className="feed-card-body">
       <div className="feed-card-head">
         <span className={`feed-icon tone-${icon.tone}`}>
           <KindIcon size={15} aria-hidden />
         </span>
-        <strong className="feed-card-title">{heading}</strong>
+        {detailHref ? (
+          <Link className="feed-card-title feed-title-link" href={detailHref} prefetch={false}>
+            {heading}
+          </Link>
+        ) : (
+          <strong className="feed-card-title">{heading}</strong>
+        )}
         <span className={`feed-status-pill tone-${pillTone}`}>
           <StatusIcon size={11} aria-hidden />
           {pillLabel}
@@ -353,7 +401,15 @@ function ChipGroup({ label, codes, variant }: { label: string; codes: string[]; 
  * single quiet "例行巡检" card that NAMES each show it checked (rather than a
  * "其余 N 部" count), with the current state of each.
  */
-function RoutineCard({ items, time }: { items: NotificationEvent[]; time: string }) {
+function RoutineCard({
+  items,
+  time,
+  resolveHref,
+}: {
+  items: NotificationEvent[];
+  time: string;
+  resolveHref: (item: NotificationEvent) => string | null;
+}) {
   return (
     <article className="feed-card routine-card">
       <div className="feed-card-head">
@@ -378,9 +434,16 @@ function RoutineCard({ items, time }: { items: NotificationEvent[]; time: string
               : report.titleName
             : item.title;
           const line = report?.lines[0] ?? item.body;
+          const href = resolveHref(item);
           return (
             <li className="routine-item" key={item.id}>
-              <span className="routine-name">{heading}</span>
+              {href ? (
+                <Link className="routine-name routine-name-link" href={href} prefetch={false}>
+                  {heading}
+                </Link>
+              ) : (
+                <span className="routine-name">{heading}</span>
+              )}
               {line ? <span className="routine-line">{line}</span> : null}
             </li>
           );

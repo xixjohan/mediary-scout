@@ -92,7 +92,7 @@ export function ActivityFeed({ storageId }: { storageId?: string | undefined }) 
         {queued.length === 0 ? (
           <p className="act-empty">没有排队的任务。</p>
         ) : (
-          queued.map((run) => <QueuedRow run={run} key={run.runId} />)
+          queued.map((run) => <QueuedRow run={run} storageId={storageId} key={run.runId} />)
         )}
       </CollapsibleSection>
 
@@ -100,7 +100,7 @@ export function ActivityFeed({ storageId }: { storageId?: string | undefined }) 
         {allCompleted.length === 0 ? (
           <p className="act-empty">暂无已完成的任务记录。</p>
         ) : (
-          allCompleted.map((item) => <CompletedRow item={item} key={item.workflowRunId} />)
+          allCompleted.map((item) => <CompletedRow item={item} storageId={storageId} key={item.workflowRunId} />)
         )}
       </CollapsibleSection>
     </div>
@@ -132,7 +132,7 @@ function RunningRow({ run, storageId }: { run: ActivityActiveRun; storageId?: st
       // interactive content inside an anchor is invalid (and unkeyboardable). The
       // poster/title stay the link; the timeline sits beside it, not inside it.
       <div className="act-row-wrap">
-        <Link className="act-row act-row-active" href={showHref(run.tmdbId, "library", storageId, run.type)}>
+        <Link className="act-row act-row-active" href={showHref(run.tmdbId, "library", storageId, run.type)} prefetch={false}>
       {poster(run.posterPath, run.title, "info")}
       <div className="act-row-body">
         <div className="act-row-head">
@@ -217,12 +217,17 @@ function DemoRunningRow({ item }: { item: DemoActivityItem }) {
   );
 }
 
-function QueuedRow({ run }: { run: ActivityActiveRun }) {
+function QueuedRow({ run, storageId }: { run: ActivityActiveRun; storageId?: string | undefined }) {
+  const href = showHref(run.tmdbId, "library", storageId, run.type);
   return (
     <div className="act-row act-row-queued">
-      {poster(run.posterPath, run.title, "muted")}
+      <Link className="act-media-link" href={href} prefetch={false} aria-label={`查看 ${run.title} 详情`}>
+        {poster(run.posterPath, run.title, "muted")}
+      </Link>
       <div className="act-row-body act-row-inline">
-        <strong>{run.title}</strong>
+        <Link className="act-title-link" href={href} prefetch={false}>
+          <strong>{run.title}</strong>
+        </Link>
         {seasonLabel(run) ? <span className="act-sub">{seasonLabel(run)}</span> : null}
         <span className="act-pill">
           <Clock3 size={12} aria-hidden />第 {run.queuePosition} 位{run.missingCount > 0 ? ` · 缺 ${run.missingCount} 集` : ""}
@@ -254,16 +259,42 @@ function completedPillLabel(item: Pick<ActivityCompletedItem, "status" | "kind">
   }
 }
 
-function CompletedRow({ item }: { item: ActivityCompletedItem }) {
+function OptionalDetailLink({
+  href,
+  className,
+  ariaLabel,
+  children,
+}: {
+  href: string | null;
+  className: string;
+  ariaLabel?: string;
+  children: React.ReactNode;
+}) {
+  if (!href) return <>{children}</>;
+  return (
+    <Link className={className} href={href} prefetch={false} {...(ariaLabel ? { "aria-label": ariaLabel } : {})}>
+      {children}
+    </Link>
+  );
+}
+
+function CompletedRow({ item, storageId }: { item: ActivityCompletedItem; storageId?: string | undefined }) {
   const ok =
     item.status === "complete" || item.status === "acquired" || item.status === "airing" || item.status === "replaced";
   const failed = item.status === "failed";
+  const detailHref = item.tmdbId != null
+    ? showHref(item.tmdbId, "library", storageId, item.type ?? undefined)
+    : null;
   return (
     <div className="act-row-wrap">
       <div className="act-row act-row-done">
-        {poster(item.posterPath, item.title, ok ? "success" : "warn")}
+        <OptionalDetailLink href={detailHref} className="act-media-link" ariaLabel={`查看 ${item.title} 详情`}>
+          {poster(item.posterPath, item.title, ok ? "success" : "warn")}
+        </OptionalDetailLink>
         <div className="act-row-body act-row-inline">
-          <strong>{item.title}</strong>
+          <OptionalDetailLink href={detailHref} className="act-title-link">
+            <strong>{item.title}</strong>
+          </OptionalDetailLink>
           {item.seasonLabel ? <span className="act-sub">{item.seasonLabel}</span> : null}
           <span className={`act-pill ${ok ? "tone-success" : "tone-warn"}`}>
             {ok ? <CheckCircle2 size={12} aria-hidden /> : <TriangleAlert size={12} aria-hidden />}
