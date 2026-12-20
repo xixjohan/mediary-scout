@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from "@media-track/shared";
 import type { AgentMemoryStore } from "../domain/agent-memory.js";
 import type { LanguageModel } from "ai";
 import type { MediaTitle, VerifiedFile } from "../domain.js";
@@ -124,32 +125,48 @@ export async function runTvAcquisitionV2(request: RunTvAcquisitionV2Request): Pr
       const childDirs = await request.storage.listChildDirectories(showDirectoryId);
 
       // 1. Recover any uncleaned staging directories directly into Season folders
-      for (const dir of childDirs) {
-        if (/^staging-/i.test(dir.name)) {
-          try {
-            await organizer.organizeStagingDirectory({
-              stagingDirectoryId: dir.id,
-              showDirectoryId,
-              title: request.title.title,
-              type: request.title.type === "anime" ? "anime" : "tv",
-              year: request.title.year,
-              tmdbId: request.title.tmdbId,
-              fallbackCategoryParentId: request.categoryParentId,
-            });
-          } catch {
-            // best-effort
-          }
+      const stagingDirs = childDirs.filter((dir) => /^staging-/i.test(dir.name));
+      for (const dir of stagingDirs) {
+        try {
+          await organizer.organizeStagingDirectory({
+            stagingDirectoryId: dir.id,
+            showDirectoryId,
+            title: request.title.title,
+            type: request.title.type === "anime" ? "anime" : "tv",
+            year: request.title.year,
+            tmdbId: request.title.tmdbId,
+            fallbackCategoryParentId: request.categoryParentId,
+          });
+        } catch {
+          // best-effort
         }
       }
 
       // 2. Scan Season folders to discover already obtained episodes on disk
-      const freshChildDirs = await request.storage.listChildDirectories(showDirectoryId);
-      for (const dir of freshChildDirs) {
-        const seasonMatch = /^Season\s+(\d+)$/i.exec(dir.name);
-        if (!seasonMatch?.[1]) continue;
-        const seasonNum = Number(seasonMatch[1]);
-        if (!request.seasons.some((season) => season.seasonNumber === seasonNum)) continue;
-        const videos = await request.storage.listVideoFiles(dir.id);
+      // Reuse childDirs when no staging dir was processed (saves one 1.2s 115 call).
+      const freshChildDirs = stagingDirs.length > 0
+        ? await request.storage.listChildDirectories(showDirectoryId)
+        : childDirs;
+      const wantedSeasons = freshChildDirs
+        .map((dir) => {
+          const seasonMatch = /^Season\s+(\d+)$/i.exec(dir.name);
+          if (!seasonMatch?.[1]) return null;
+          const seasonNum = Number(seasonMatch[1]);
+          return request.seasons.some((season) => season.seasonNumber === seasonNum)
+            ? { dir, seasonNum }
+            : null;
+        })
+        .filter((item): item is { dir: { id: string; name: string }; seasonNum: number } => item !== null);
+      const scannedSeasons = await mapWithConcurrency(
+        wantedSeasons,
+        Math.min(3, Math.max(1, wantedSeasons.length)),
+        async ({ dir, seasonNum }) => ({
+          dir,
+          seasonNum,
+          videos: await request.storage.listVideoFiles(dir.id),
+        }),
+      );
+      for (const { dir, seasonNum, videos } of scannedSeasons) {
         const verified: VerifiedFile[] = [];
         for (const v of videos) {
           const code = episodeCodeFromFileName(v.name, seasonNum);

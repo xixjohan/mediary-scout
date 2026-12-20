@@ -19,23 +19,25 @@ export function MediaRequestPanel() {
   const [isPending, startTransition] = useTransition();
   const [msg, setMsg] = useState<{ text: string; isError?: boolean } | null>(null);
 
-  const fetchRequests = async () => {
+  const fetchRequests = async (signal?: AbortSignal) => {
     setLoading(true);
     try {
-      const res = await fetch("/api/media-requests?all=1", { cache: "no-store" });
-      if (res.ok) {
+      const res = await fetch("/api/media-requests?all=1", { cache: "no-store", ...(signal ? { signal } : {}) });
+      if (res.ok && !signal?.aborted) {
         const data = (await res.json()) as MediaRequest[];
         setRequests(data);
       }
     } catch {
-      // 容错保持现有状态
+      // Expected: keep existing state on transient error or unmount abort.
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    void fetchRequests();
+    const controller = new AbortController();
+    void fetchRequests(controller.signal);
+    return () => controller.abort();
   }, []);
 
   const handleUpdateStatus = (id: string, status: MediaRequestStatus, reason?: string) => {

@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from "@media-track/shared";
 import type { AgentMemoryStore } from "../domain/agent-memory.js";
 import type { LanguageModel } from "ai";
 import type { ResourceProvider, StorageExecutor } from "../domain/ports.js";
@@ -232,22 +233,32 @@ export async function runAcquisitionV2Workflow(
   // Pre-flight probe: scan actual season directories to discover existing episodes
   // so already-landed episodes are never re-downloaded or duplicated across runs.
   if (directories.seasonDirectoryIds && !request.stagingRecovery) {
-    for (const season of request.seasons) {
-      const seasonDirId = directories.seasonDirectoryIds[season.seasonNumber];
-      if (seasonDirId) {
+    const probeTargets = request.seasons
+      .map((season) => ({
+        seasonNumber: season.seasonNumber,
+        seasonDirId: directories.seasonDirectoryIds[season.seasonNumber],
+      }))
+      .filter((t): t is { seasonNumber: number; seasonDirId: string } => Boolean(t.seasonDirId));
+    const probed = await mapWithConcurrency(
+      probeTargets,
+      Math.min(3, Math.max(1, probeTargets.length)),
+      async ({ seasonNumber, seasonDirId }) => {
         try {
           const files = await request.executor.listVideoFiles(seasonDirId);
-          for (const f of files) {
-            const size = f.sizeBytes ?? 0;
-            if (size <= 0) continue;
-            const epCode = f.episodeCode ?? episodeCodeFromFileName(f.name, season.seasonNumber);
-            const expectedPrefix = `S${String(season.seasonNumber).padStart(2, "0")}E`;
-            if (epCode && epCode.startsWith(expectedPrefix) && !priorObtained.includes(epCode)) {
-              priorObtained.push(epCode);
-            }
-          }
+          return { seasonNumber, files };
         } catch {
           // Live probe is best-effort; fall back to DB priorObtained on error
+          return { seasonNumber, files: [] };
+        }
+      },
+    );
+    for (const { seasonNumber, files } of probed) {
+      const expectedPrefix = `S${String(seasonNumber).padStart(2, "0")}E`;
+      for (const f of files) {
+        if ((f.sizeBytes ?? 0) <= 0) continue;
+        const epCode = f.episodeCode ?? episodeCodeFromFileName(f.name, seasonNumber);
+        if (epCode && epCode.startsWith(expectedPrefix) && !priorObtained.includes(epCode)) {
+          priorObtained.push(epCode);
         }
       }
     }

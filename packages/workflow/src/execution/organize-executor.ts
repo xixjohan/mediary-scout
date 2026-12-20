@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from "@media-track/shared";
 import type { AuditEvent, VerifiedFile } from "../domain/domain.js";
 import type { StorageExecutor } from "../domain/ports.js";
 import type { WorkflowRepository } from "../persistence/repository.js";
@@ -149,8 +150,15 @@ async function readBackPlacements(
   const plannedFileIds = new Set(moves.map((move) => move.fileId));
   const foundIn = new Map<string, Set<string>>();
 
-  for (const directoryId of plannedDirectories) {
-    const files: VerifiedFile[] = await storage.listVideoFiles(directoryId);
+  const listings = await mapWithConcurrency(
+    plannedDirectories,
+    Math.min(3, Math.max(1, plannedDirectories.length)),
+    async (directoryId) => ({
+      directoryId,
+      files: await storage.listVideoFiles(directoryId),
+    }),
+  );
+  for (const { directoryId, files } of listings) {
     for (const file of files) {
       if (!plannedFileIds.has(file.id)) continue;
       const dirs = foundIn.get(file.id);

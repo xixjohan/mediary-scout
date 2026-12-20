@@ -36,16 +36,19 @@ export function MissingEpisodesDeck({ seasons, tmdbId, mediaType }: MissingEpiso
   // 读取订阅的季集范围：只展示落在追更目标内的缺集，避免「199 集缺失」这类噪声
   useEffect(() => {
     if (!tmdbId) return;
-    let cancelled = false;
-    void fetch(`/api/titles/subscription-policy?tmdbId=${tmdbId}&mediaType=${resolvedMediaType}`, { cache: "no-store" })
+    const controller = new AbortController();
+    void fetch(`/api/titles/subscription-policy?tmdbId=${tmdbId}&mediaType=${resolvedMediaType}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { policy?: { seasonEpisodeRanges?: EpisodeRange[] } | null } | null) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setEpisodeRanges(data?.policy?.seasonEpisodeRanges ?? []);
       })
       .catch(() => undefined);
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [tmdbId, resolvedMediaType]);
 

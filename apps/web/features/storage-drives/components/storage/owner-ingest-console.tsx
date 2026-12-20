@@ -117,20 +117,20 @@ export function OwnerIngestConsole({ storages }: { storages: ConnectedStorageVie
       setBackends([]);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     void (async () => {
       try {
-        const res = await fetch("/api/owner/ingest/search");
-        if (!res.ok) return;
+        const res = await fetch("/api/owner/ingest/search", { signal: controller.signal });
+        if (!res.ok || controller.signal.aborted) return;
         const data = (await res.json().catch(() => ({}))) as BackendsResponse;
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setBackends(data.backendsByStorage?.[storageId] ?? []);
       } catch {
-        // 后端列表拿不到不影响检索：不传 backends = 用全部已配置后端。
+        // Expected: keep default all-backends behavior on transient failure or abort.
       }
     })();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [storageId]);
 

@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from "@media-track/shared";
 import type { StorageExecutor } from "../domain/ports.js";
 
 export interface LandedSize {
@@ -21,13 +22,15 @@ export async function readLandedSize(
   directoryIds: string[],
 ): Promise<LandedSize | undefined> {
   try {
+    const validIds = directoryIds.filter(Boolean);
+    const perDir = await mapWithConcurrency(
+      validIds,
+      Math.min(3, Math.max(1, validIds.length)),
+      (directoryId) => executor.listVideoFiles(directoryId),
+    );
     let fileCount = 0;
     let totalBytes = 0;
-    for (const directoryId of directoryIds) {
-      if (!directoryId) {
-        continue;
-      }
-      const files = await executor.listVideoFiles(directoryId);
+    for (const files of perDir) {
       for (const file of files) {
         fileCount += 1;
         totalBytes += file.sizeBytes;

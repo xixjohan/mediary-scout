@@ -32,23 +32,26 @@ export function ExtensionManagerView() {
   const [importing, setImporting] = useState(false);
   const [deleteConfirmExt, setDeleteConfirmExt] = useState<{ id: string; name: string } | null>(null);
 
-  const fetchExtensions = async () => {
+  const fetchExtensions = async (signal?: AbortSignal) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/extensions");
+      const res = await fetch("/api/extensions", signal ? { signal } : undefined);
       if (!res.ok) throw new Error("获取扩展列表失败");
       const data = (await res.json()) as ExtensionEntity[];
-      setExtensions(data);
+      if (!signal?.aborted) setExtensions(data);
     } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) return;
       setError((err as Error).message);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    void fetchExtensions();
+    const controller = new AbortController();
+    void fetchExtensions(controller.signal);
+    return () => controller.abort();
   }, []);
 
   const handleCreateScaffold = async (e: React.FormEvent) => {
@@ -147,7 +150,7 @@ try {
         <div className="card" style={{ borderColor: "var(--color-danger)", display: "flex", alignItems: "center", gap: "0.5rem" }}>
           <AlertCircle size={16} color="var(--color-danger)" />
           <span style={{ fontSize: "0.9rem" }}>{error}</span>
-          <button onClick={fetchExtensions} className="btn btn-ghost" style={{ marginLeft: "auto", fontSize: "0.8rem" }}>
+          <button onClick={() => void fetchExtensions()} className="btn btn-ghost" style={{ marginLeft: "auto", fontSize: "0.8rem" }}>
             <RefreshCw size={12} /> 重试
           </button>
         </div>

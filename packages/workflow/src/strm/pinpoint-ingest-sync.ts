@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from "@media-track/shared";
 import { nativePath as path } from "../domain/native-require.js";
 import type { MediaServerCoordinator } from "../mediaserver/coordinator.js";
 import type { WorkflowRepository } from "../persistence/repository.js";
@@ -348,8 +349,15 @@ async function collectLandedFiles(
 
   try {
     const childDirs = await storage.listChildDirectories(targetDirId);
-    for (const child of childDirs) {
-      const sFiles = await storage.listVideoFiles(child.id);
+    const listings = await mapWithConcurrency(
+      childDirs,
+      Math.min(3, Math.max(1, childDirs.length)),
+      async (child) => ({
+        child,
+        sFiles: await storage.listVideoFiles(child.id),
+      }),
+    );
+    for (const { child, sFiles } of listings) {
       for (const sf of sFiles) {
         landedFiles.push({
           id: sf.id,

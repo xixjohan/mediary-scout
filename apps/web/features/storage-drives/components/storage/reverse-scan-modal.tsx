@@ -353,16 +353,21 @@ export function ReverseScanModal({
   const pollTimerRef = useRef<NodeJS.Timeout | null>(null);
   const notifiedJobIdRef = useRef<string | null>(null);
 
-  const fetchJobStatus = useCallback(async (jobId: string) => {
+  const fetchJobStatus = useCallback(async (jobId: string, signal?: AbortSignal) => {
     try {
-      const res = await fetch(`/api/storage/scan?jobId=${encodeURIComponent(jobId)}&_t=${Date.now()}`);
-      if (!res.ok) return;
+      const res = await fetch(
+        `/api/storage/scan?jobId=${encodeURIComponent(jobId)}&_t=${Date.now()}`,
+        signal ? { signal } : undefined,
+      );
+      if (!res.ok || signal?.aborted) return;
       const data = await res.json();
+      if (signal?.aborted) return;
       if (data.job) {
         setJob(data.job);
         setItems(data.items ?? []);
       }
     } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) return;
       console.warn("[reverse-scan-modal] poll error:", err);
     }
   }, []);
@@ -370,9 +375,14 @@ export function ReverseScanModal({
   useEffect(() => {
     if (!job) return;
     if (isScanJobActive(job.status)) {
+      const controller = new AbortController();
       pollTimerRef.current = setTimeout(() => {
-        void fetchJobStatus(job.id);
+        void fetchJobStatus(job.id, controller.signal);
       }, 1500);
+      return () => {
+        controller.abort();
+        if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
+      };
     } else if (job.status === "completed") {
       if (notifiedJobIdRef.current !== job.id) {
         notifiedJobIdRef.current = job.id;
