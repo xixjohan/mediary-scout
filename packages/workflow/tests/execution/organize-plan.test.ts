@@ -154,6 +154,21 @@ describe("planOrganizeMoves — ② 命名混乱进 manual_review", () => {
     expect(result.moves[0]!.fileId).toBe("a");
   });
 
+  it("S02E01 与第01集同处第 2 季时，按重打后的 finalEpisodeCode 检测出重复", () => {
+    const result = plan(
+      [file("Show S02E01.mkv", "a"), file("Show 第01集.mkv", "b")],
+      [2],
+    );
+    expect(result.kind).toBe("manual_review");
+    if (result.kind !== "manual_review") return;
+    expect(result.moves).toHaveLength(1);
+    expect(result.moves[0]!.episodeCode).toBe("S02E01");
+    expect(result.unresolved).toHaveLength(1);
+    expect(result.unresolved[0]!.reason).toBe("duplicate_episode_code");
+    expect(result.unresolved[0]!.fileId).toBe("b");
+    expect(result.unresolved[0]!.suggestedEpisodeCode).toBe("S02E01");
+  });
+
   it("**没有任何路径会静默放错**：unresolved 非空时 kind 必为 manual_review", () => {
     // 四种毛病各一：无集码 / 命名了不写的季 / 未命名季而候选不唯一 / 争同一集
     const messy = [

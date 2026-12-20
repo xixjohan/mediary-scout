@@ -113,7 +113,7 @@ verify the server child starts and the window loads. Do **not** ship this build.
 
 ## Notes
 
-- `hardenedRuntime: true` + `build/entitlements.mac.plist` are required for
+- `hardenedRuntime: true` + `assets/entitlements.mac.plist` are required for
   notarization. The entitlements include
   `com.apple.security.cs.disable-library-validation` so the hardened-runtime
   child can load better-sqlite3's non-Apple-signed `.node`.

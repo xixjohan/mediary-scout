@@ -74,6 +74,7 @@ function TrendingCardItem({
 
   return (
     <Link
+      prefetch={false}
       key={`${card.mediaType}_${card.tmdbId}`}
       className="trending-card"
       href={href}
@@ -206,7 +207,7 @@ export async function TrendingRow({
             : "搜索后才会请求元数据。"}
         </span>
         {filterParams?.page && filterParams.page > 1 ? (
-          <Link className="primary-button" href={basePath} style={{ marginTop: "0.75rem" }}>
+          <Link prefetch={false} className="primary-button" href={basePath} style={{ marginTop: "0.75rem" }}>
             返回第 1 页
           </Link>
         ) : null}

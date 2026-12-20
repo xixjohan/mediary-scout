@@ -384,4 +384,55 @@ describe("resolveTitleResources — 合并快照（批次 3：import 的取回�
       expect(retry.candidates).toHaveLength(1);
     }
   });
+
+  it("并发上限为 2，且单关键词失败不丢弃已成功关键词的结果", async () => {
+    let active = 0;
+    let maxActive = 0;
+    const d = deps({
+      keywords: ["k1", "k2", "k3", "k4"],
+      search: async ({ keyword }) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((r) => setTimeout(r, 10));
+        active -= 1;
+        if (keyword === "k2") throw new Error("timeout");
+        return snapshotOf([`${keyword}_c1`]);
+      },
+    });
+    const result = await resolveTitleResources(d);
+    expect(maxActive).toBeLessThanOrEqual(2);
+    expect(result.kind).toBe("ok");
+    if (result.kind === "ok") {
+      expect(result.candidates.map((c) => c.candidateId).sort()).toEqual(["k1_c1", "k3_c1", "k4_c1"]);
+    }
+  });
+
+  it("流式 onChunk 发出前已执行 filterPreferences 过滤", async () => {
+    const emitted: string[] = [];
+    const d = deps({
+      keywords: ["k1"],
+      filterPreferences: {
+        mode: "strict",
+        negativeKeywords: ["赌博"],
+        allowedContainers: [".mkv", ".mp4"],
+        minMovieSizeBytes: 0,
+        minSeriesEpisodeSizeBytes: 0,
+        minAnimeEpisodeSizeBytes: 0,
+      },
+      search: async () => ({
+        id: "snap_f",
+        provider: "pansou",
+        keyword: "k1",
+        createdAt: "2024-01-01T00:00:00Z",
+        candidates: [
+          { id: "bad", snapshotId: "snap_f", index: 0, title: "赌博广告.mkv", type: "115", source: "p", providerPayload: {} },
+          { id: "good", snapshotId: "snap_f", index: 1, title: "正片.mkv", type: "115", source: "p", providerPayload: {} },
+        ],
+      }),
+      onChunk: (e) => emitted.push(...e.allCandidates.map((c) => c.candidateId)),
+    });
+    const result = await resolveTitleResources(d);
+    expect(result.kind).toBe("ok");
+    expect(emitted).toEqual(["good"]);
+  });
 });

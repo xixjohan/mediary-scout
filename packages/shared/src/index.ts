@@ -61,6 +61,13 @@ export {
 export { formatNetworkError } from "./network-error.js";
 
 export {
+  BoundedTtlMap,
+  escapeRegExp,
+  mapWithConcurrency,
+  type BoundedTtlMapOptions,
+} from "./collection-utils.js";
+
+export {
   MediaStreamCoordinator,
   type ActiveStreamSession,
 } from "./tunnel/media-stream-coordinator.js";

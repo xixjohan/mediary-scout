@@ -1,3 +1,4 @@
+import { SingleFlight } from "../strm/single-flight.js";
 import { parseGuangYaShareUrl } from "../storage/guangya-client.js";
 import { parseQuarkShareUrl, parseUcShareUrl } from "../storage/quark-storage-executor.js";
 import { parsePan123ShareUrl } from "../storage/pan123-storage-executor.js";
@@ -148,6 +149,16 @@ const TOKEN_REFRESH_MARGIN_MS = 5 * 60_000;
 const PANSOU_LOGIN_PATH = "/api/auth/login";
 
 const defaultTokenCache = new Map<string, PanSouCachedToken>();
+const loginFlights = new WeakMap<PanSouTokenCache, SingleFlight<PanSouCachedToken>>();
+
+function getLoginFlight(cache: PanSouTokenCache): SingleFlight<PanSouCachedToken> {
+  let flight = loginFlights.get(cache);
+  if (!flight) {
+    flight = new SingleFlight<PanSouCachedToken>();
+    loginFlights.set(cache, flight);
+  }
+  return flight;
+}
 
 /** 登录的兜底实现。与 defaultFetchJson 分开，因为失败的可判定性要求不同：
  *  搜索失败只需知道「这次没拿到」，登录失败必须能把服务端的原话（401 密码错、
@@ -259,8 +270,15 @@ export class PanSouResourceProvider implements ResourceProvider {
     if (cached && cached.expiresAt - now > TOKEN_REFRESH_MARGIN_MS) {
       return { Authorization: `Bearer ${cached.token}` };
     }
-    const fresh = await this.login(auth);
-    this.tokenCache.set(key, fresh);
+    const fresh = await getLoginFlight(this.tokenCache).do(key, async () => {
+      const again = this.tokenCache.get(key);
+      if (again && again.expiresAt - Date.now() > TOKEN_REFRESH_MARGIN_MS) {
+        return again;
+      }
+      const token = await this.login(auth);
+      this.tokenCache.set(key, token);
+      return token;
+    });
     return { Authorization: `Bearer ${fresh.token}` };
   }
 
@@ -481,6 +499,22 @@ function isPanSouSuccessResponse(value: unknown): value is {
   return isPanSouSearchData(value["data"]);
 }
 
+/** Normalize a share/magnet URL into a canonical dedupe key. */
+export function normalizeCandidateUrlKey(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (/^magnet:/i.test(trimmed)) {
+    const btih = /[?&]xt=urn:btih:([a-z0-9]+)/i.exec(trimmed);
+    return btih ? `magnet:btih:${btih[1]!.toLowerCase()}` : trimmed.toLowerCase();
+  }
+  try {
+    const parsed = new URL(trimmed);
+    parsed.pathname = parsed.pathname.replace(/\/+$/, "") || "/";
+    return parsed.toString();
+  } catch {
+    return trimmed;
+  }
+}
+
 function collectLinkFacts(results: unknown[]): PanSouLinkFact[] {
   const facts: PanSouLinkFact[] = [];
   const seenUrls = new Set<string>();
@@ -497,12 +531,13 @@ function collectLinkFacts(results: unknown[]): PanSouLinkFact[] {
         continue;
       }
       const rawType = stringValue(link["type"]);
-      const url = stringValue(link["url"]);
+      const url = stringValue(link["url"]).trim();
       const type = normalizeResourceType(rawType, url);
-      if (!type || !url || seenUrls.has(url)) {
+      const dedupeKey = url ? normalizeCandidateUrlKey(url) : "";
+      if (!type || !url || seenUrls.has(dedupeKey)) {
         continue;
       }
-      seenUrls.add(url);
+      seenUrls.add(dedupeKey);
       facts.push({
         title,
         source,
@@ -528,11 +563,12 @@ function collectLinkFacts(results: unknown[]): PanSouLinkFact[] {
  *  and strictly more forgiving of a mislabelled upstream.
  *
  *  `_rawType` is kept in the signature so both providers call it the same way. */
-export function normalizeResourceType(_rawType: string, url: string): ResourceType | null {
+export function normalizeResourceType(_rawType: string, rawUrl: string): ResourceType | null {
+  const url = rawUrl.trim();
   // Magnets first, regardless of any declared brand: a magnet is transferable by
   // whichever drive has 秒传, and every executor routes on candidate.type ===
   // "magnet". Checking brands first would drop every 115-sourced torrent.
-  if (url.startsWith("magnet:")) {
+  if (/^magnet:/i.test(url)) {
     return "magnet";
   }
   // 115 shares live on 115.com/s/<code> or 115cdn.com/s/<code> — the exact

@@ -1,4 +1,5 @@
-import { cleanMediaTitle, extractReleaseTags } from "./episode-code.js";
+import { cleanMediaTitle, extractReleaseTags, sanitizeFileSegment } from "./episode-code.js";
+export { sanitizeFileSegment };
 
 /**
  * 电影文件名规范（与 Jellyfin / Plex / Radarr 的通行做法对齐）。
@@ -20,6 +21,8 @@ export interface MovieFileNameInput {
   sourceName: string;
   /** 是否保留源文件名里的发布标签（画质/来源/发布组）。 */
   preserveMetadata?: boolean | undefined;
+  /** 是否仅保留技术规格标签与前置发布组名（剔除杂项/中文标题方括号）。 */
+  technicalOnly?: boolean | undefined;
 }
 
 function normalizeYear(year: number | string | null | undefined): string | null {
@@ -27,14 +30,6 @@ function normalizeYear(year: number | string | null | undefined): string | null 
   const text = String(year).trim();
   if (!text || text === "0") return null;
   return text;
-}
-
-/** 去掉文件名里不允许的字符，避免不同网盘之间的兼容性问题。 */
-export function sanitizeFileSegment(name: string): string {
-  return name
-    .replace(/[\\/:*?"<>|]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 export function canonicalMovieFileName(input: MovieFileNameInput): string {
@@ -46,7 +41,10 @@ export function canonicalMovieFileName(input: MovieFileNameInput): string {
 
   if (!input.preserveMetadata) return `${base}${extension}`;
 
-  const tags = extractReleaseTags(input.sourceName)
+  const tags = extractReleaseTags(
+    input.sourceName,
+    input.technicalOnly === undefined ? undefined : { technicalOnly: input.technicalOnly },
+  )
     .map((tag) => tag.trim())
     .filter((tag) => tag.length > 0);
   const suffix = tags.length > 0 ? ` ${tags.join(" ")}` : "";

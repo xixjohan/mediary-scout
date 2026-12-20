@@ -232,15 +232,55 @@ describe("syncPinpointIngestedFiles", () => {
     expect(tvGeneratedPath.startsWith(tvDir)).toBe(true);
     expect(fs.existsSync(tvGeneratedPath)).toBe(true);
 
-    // 严密断言：调用 notifyTaskFilesChanged 并携带结构化上下文
+    // 严密断言：调用 notifyTaskFilesChanged 并携带结构化上下文（命名与 StrmScanner 规范一致）
     expect(mockCoordinator.notifyTaskFilesChanged).toHaveBeenCalledWith(
       expect.objectContaining({
         accountId: "acct_1",
         taskId: tvTask.id,
         taskName: "115 TV",
         mediaType: "show",
-        relativeSubPaths: ["Three Body (2023)/Season 1/Three.Body.S01E01.strm"],
+        relativeSubPaths: ["Three Body (2023)/Season 1/Three Body - S01E01.strm"],
       }),
     );
+  });
+
+  it("sanitizes path traversal segments in file.subPath", async () => {
+    const repo = new InMemoryWorkflowRepository();
+    const tempDir = makeTempDir();
+
+    await repo.createStrmTask({
+      accountId: "acct_1",
+      name: "115 Movies",
+      storageId: "cs_115",
+      remoteFolderId: "root_1",
+      remotePath: "/Media/Movies",
+      localOutputDir: path.relative(process.cwd(), tempDir).replace(/\\/g, "/"),
+      scanIntervalMinutes: 360,
+      scanMode: "incremental_missing",
+      extensions: "mkv;mp4",
+      minFileSizeMb: 10,
+      deliveryMode: "redirect",
+      isActive: true,
+    });
+
+    const result = await syncPinpointIngestedFiles({
+      accountId: "acct_1",
+      storageId: "cs_115",
+      files: [
+        {
+          id: "f_safe",
+          name: "Safe.Movie.mkv",
+          sizeBytes: 50 * 1024 * 1024,
+          subPath: "../../etc/evil:dir",
+        },
+      ],
+      repository: repo,
+      baseUrl: "http://192.168.1.100:3000",
+    });
+
+    expect(result.generatedPaths).toHaveLength(1);
+    const outPath = path.resolve(result.generatedPaths[0]!);
+    expect(outPath.startsWith(path.resolve(tempDir) + path.sep)).toBe(true);
+    expect(outPath).not.toContain("..");
   });
 });

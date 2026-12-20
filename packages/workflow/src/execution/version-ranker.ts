@@ -34,10 +34,21 @@ const VIDEO_EXTENSIONS = new Set([
   "mp4", "mkv", "ts", "m2ts", "avi", "mov", "wmv", "flv", "webm", "iso"
 ]);
 
-const EXTRA_KEYWORDS = [
-  "trailer", "sample", "preview", "featurette", "behind the scenes",
-  "花絮", "预告", "片花", "采访", "cm", "pv", "op", "ed", "menu"
+const EXTRA_PHRASES = [
+  "behind the scenes",
+  "花絮",
+  "预告",
+  "片花",
+  "采访",
 ];
+
+/**
+ * Token/word-boundary matching for short extra keywords so titles like
+ * `Oppenheimer`, `Top.Gun`, `Extended`, `Remastered`, `Unrated`, `Completed`,
+ * `Directed`, `Limited`, `Hope`, `Speed` are never misclassified as extras.
+ */
+const EXTRA_BOUNDARY_RE =
+  /(?:^|[\s._\-\[\]()])(?:trailer|sample|preview|featurette|bonus|ncop|nced|cm|pv|op|ed|sp|menu)(?:\d{0,2})(?:$|[\s._\-\[\]()])/i;
 
 const JUNK_EXTENSIONS = new Set([
   "nfo", "txt", "url", "html", "htm", "torrent", "exe", "bat", "lnk"
@@ -78,9 +89,10 @@ export function isSafeStagingRemnant(fileName: string, sizeBytes?: number): bool
 
 export function isExtraOrSample(fileName: string, sizeBytes?: number): boolean {
   const lower = fileName.toLowerCase();
-  if (EXTRA_KEYWORDS.some((kw) => lower.includes(kw))) return true;
-  // If explicitly labelled sample or very short test file under 50MB
-  if (lower.includes("sample") || (sizeBytes !== undefined && sizeBytes > 0 && sizeBytes < 40 * 1024 * 1024)) {
+  if (EXTRA_PHRASES.some((phrase) => lower.includes(phrase))) return true;
+  if (EXTRA_BOUNDARY_RE.test(lower)) return true;
+  // Very short test file under 40MB
+  if (sizeBytes !== undefined && sizeBytes > 0 && sizeBytes < 40 * 1024 * 1024) {
     return true;
   }
   return false;

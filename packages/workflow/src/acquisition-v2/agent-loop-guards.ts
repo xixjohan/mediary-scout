@@ -91,18 +91,41 @@ export function toStepSignature(step: StepLike): ToolStepSignature {
 
 /** A StopCondition (for `generateText({ stopWhen })`) that fires on repetition/ping-pong. */
 export function buildRepetitionStop<TOOLS extends ToolSet = ToolSet>(): StopCondition<TOOLS> {
-  return ({ steps }) => shouldStopForRepetition((steps as ReadonlyArray<StepLike>).map(toStepSignature));
+  const cache = new WeakMap<object, ToolStepSignature>();
+  return ({ steps }) => {
+    const signatures = (steps as ReadonlyArray<StepLike>).map((step) => {
+      if (step !== null && typeof step === "object") {
+        const cached = cache.get(step);
+        if (cached) return cached;
+        const sig = toStepSignature(step);
+        cache.set(step, sig);
+        return sig;
+      }
+      return toStepSignature(step);
+    });
+    return shouldStopForRepetition(signatures);
+  };
 }
 
+const TRANSFER_TOOL_NAMES = new Set(["transferCandidate", "transferUntilLanded"]);
+
 /**
- * Does the step history contain a systemic transfer block (quota / auth / VIP) with
- * nothing landed? The agent loop should stop — every candidate will fail the same way.
- * Reads the systemicBlock field that transferCandidate / transferUntilLanded surface.
+ * Does the step history indicate a systemic transfer block (quota / auth / VIP)?
+ * - If nothing has ever landed from a transfer, a single systemic block stops immediately.
+ * - If an earlier transfer landed, historical files / staging must NOT permanently mask
+ *   later systemic blocks: 2 consecutive recent systemic transfer blocks stop the loop.
+ * - A step that itself lands files (e.g. quark materializing files while marking the
+ *   attempt failed) resets the consecutive block counter instead of counting as a block.
+ * - Read-only steps (e.g. inspectStaging returning historical files) do not count as a
+ *   successful transfer and do not reset the consecutive block streak.
  */
 export function hasSystemicTransferBlock(steps: ReadonlyArray<StepLike>): boolean {
-  let hasBlock = false;
-  let anythingLanded = false;
+  let everLanded = false;
+  let consecutiveBlocks = 0;
   for (const step of steps) {
+    const calls = step.toolCalls ?? [];
+    const hasExplicitCalls = calls.length > 0;
+    const isTransferStep = !hasExplicitCalls || calls.some((c) => TRANSFER_TOOL_NAMES.has(c.toolName));
     for (const result of step.toolResults ?? []) {
       const output = result.output as
         | {
@@ -113,27 +136,31 @@ export function hasSystemicTransferBlock(steps: ReadonlyArray<StepLike>): boolea
             landed?: ReadonlyArray<unknown>;
           }
         | undefined;
-      if (output?.systemicBlock) {
-        hasBlock = true;
+      const hasTransferPayload =
+        Boolean(output?.systemicBlock) ||
+        output?.attempt !== undefined ||
+        output?.transferredCandidateId !== undefined ||
+        output?.landed !== undefined;
+      if (!isTransferStep && !hasTransferPayload) {
+        continue;
       }
-      // Something landed ⇒ the account CAN transfer, so a later systemic-looking
-      // message is not an account block. Check the ACTUAL landed files, not just the
-      // status flag: a provider can materialize files yet mark the attempt failed
-      // (e.g. quark), and the truth is the landing point (materializedFileIds /
-      // staging / landed tree), per the "trust the reread, not the prediction" rule.
-      if (
+      const resultLanded =
         output?.attempt?.status === "succeeded" ||
         Boolean(output?.transferredCandidateId) ||
         (output?.attempt?.materializedFileIds?.length ?? 0) > 0 ||
         (output?.staging?.length ?? 0) > 0 ||
-        (output?.landed?.length ?? 0) > 0
-      ) {
-        anythingLanded = true;
+        (output?.landed?.length ?? 0) > 0;
+      // Something landed in THIS transfer ⇒ trust the landing point over the flag
+      // (e.g. quark materializes files then marks the attempt failed).
+      if (resultLanded) {
+        everLanded = true;
+        consecutiveBlocks = 0;
+      } else if (output?.systemicBlock) {
+        consecutiveBlocks += 1;
       }
     }
   }
-  // Only a block if nothing landed — if something transferred, the account works.
-  return hasBlock && !anythingLanded;
+  return consecutiveBlocks >= 2 || (consecutiveBlocks >= 1 && !everLanded);
 }
 
 /** A StopCondition that fires when a systemic transfer block is detected. */

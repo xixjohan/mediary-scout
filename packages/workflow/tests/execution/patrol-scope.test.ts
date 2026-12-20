@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  classifyNoCoverageReason,
+  computeNoCoverageBackoffMs,
   cooldownLogLine,
   overBudgetLogLine,
   patrolSkipKey,
@@ -184,7 +186,7 @@ describe("planPatrolScope — 监控季数上限", () => {
     expect(decision.overBudget).toBeNull();
   });
 
-  it("**超限 ⇒ 明确告知，且仍巡检上限内的部分**", async () => {
+  it("**超限 ⇒ 明确告知，且真正截断到上限内的部分**", async () => {
     const decision = await planPatrolScope({
       candidates: many,
       lookupPolicy: lookupOf({}),
@@ -193,8 +195,47 @@ describe("planPatrolScope — 监控季数上限", () => {
     expect(decision.overBudget).not.toBeNull();
     expect(decision.overBudget!.limit).toBe(50);
     expect(decision.overBudget!.overBy).toBe(10);
-    // plan：「超限明确告知而非默默拖垮巡检」——全部跳过会让每个人的订阅一起停
-    expect(decision.included).toHaveLength(60);
+    expect(decision.included).toHaveLength(50);
+    expect(decision.overBudgetSkipped).toHaveLength(10);
+    expect(decision.overBudgetSkipped.every((s) => s.reason === "budget_limit")).toBe(true);
+    expect(decision.skipped.filter((s) => s.reason === "budget_limit")).toHaveLength(10);
+  });
+
+  it("**超限截断按 missingCount 降序、lastCheckedAt 升序保留高优先级作品**", async () => {
+    const candidates: PatrolCandidate[] = [
+      { accountId: "acct_a", titleKey: "k_low", titleName: "低优", missingCount: 1, lastCheckedAt: "2026-09-19T00:00:00.000Z" },
+      { accountId: "acct_a", titleKey: "k_old", titleName: "久未巡检", missingCount: 2, lastCheckedAt: "2026-09-01T00:00:00.000Z" },
+      { accountId: "acct_a", titleKey: "k_never", titleName: "从未巡检", missingCount: 2, lastCheckedAt: null },
+      { accountId: "acct_a", titleKey: "k_high", titleName: "最缺集", missingCount: 5, lastCheckedAt: "2026-09-19T00:00:00.000Z" },
+    ];
+    const decision = await planPatrolScope({
+      candidates,
+      lookupPolicy: lookupOf({}),
+      configuredMaxSeasons: 2,
+      now: NOW,
+    });
+    expect(decision.included.map((c) => c.titleKey)).toEqual(["k_high", "k_never"]);
+    expect(decision.overBudgetSkipped.map((s) => s.titleKey)).toEqual(["k_old", "k_low"]);
+  });
+
+  it("**提供 preloadedPolicies 时跳过 lookupPolicy 避免 N+1 查询**", async () => {
+    let calls = 0;
+    const preloaded = new Map<string, StoredSubscriptionPolicy | null>([
+      [patrolSkipKey({ accountId: "acct_a", titleKey: "k1" }), stored({ cooldownDays: 7, lastTakenAt: "2026-09-19T00:00:00.000Z" })],
+      [patrolSkipKey({ accountId: "acct_a", titleKey: "k2" }), null],
+    ]);
+    const decision = await planPatrolScope({
+      candidates: [candidate("k1", "冷却"), candidate("k2", "正常")],
+      lookupPolicy: async () => {
+        calls += 1;
+        return null;
+      },
+      preloadedPolicies: preloaded,
+      now: NOW,
+    });
+    expect(calls).toBe(0);
+    expect(decision.included.map((c) => c.titleKey)).toEqual(["k2"]);
+    expect(decision.skipped.map((s) => s.titleKey)).toEqual(["k1"]);
   });
 
   it("**超限信息点名两个数并给出两条出路**", async () => {
@@ -230,7 +271,8 @@ describe("planPatrolScope — 监控季数上限", () => {
         now: NOW,
       });
       expect(decision.overBudget!.limit, `configured=${String(bad)}`).toBe(50);
-      expect(decision.included).toHaveLength(60);
+      expect(decision.included).toHaveLength(50);
+      expect(decision.overBudgetSkipped).toHaveLength(10);
     }
   });
 
@@ -254,7 +296,7 @@ describe("planPatrolScope — 监控季数上限", () => {
 
 describe("巡检日志行", () => {
   it("未超限 ⇒ 没有预算日志行", () => {
-    const decision = { included: [], skipped: [], overBudget: null };
+    const decision = { included: [], skipped: [], overBudgetSkipped: [], overBudget: null };
     expect(overBudgetLogLine(decision)).toBeNull();
   });
 
@@ -262,6 +304,7 @@ describe("巡检日志行", () => {
     const line = overBudgetLogLine({
       included: [candidate("k1")],
       skipped: [],
+      overBudgetSkipped: [],
       overBudget: { limit: 50, overBy: 10, message: "监控季数 60 超出上限 50" },
     });
     expect(line).toContain("[patrol]");
@@ -282,5 +325,42 @@ describe("巡检日志行", () => {
     expect(line).toContain("2");
     expect(line).toContain("孤独摇滚");
     expect(line).toContain("药屋少女");
+  });
+});
+
+describe("连续 no_coverage 退避与原因分类", () => {
+  it("按连续次数阶梯退避：0-2 次不退避，3-5 次 2 天，6+ 次 7 天", () => {
+    expect(computeNoCoverageBackoffMs(0)).toBe(0);
+    expect(computeNoCoverageBackoffMs(2)).toBe(0);
+    expect(computeNoCoverageBackoffMs(3)).toBe(2 * 86_400_000);
+    expect(computeNoCoverageBackoffMs(5)).toBe(2 * 86_400_000);
+    expect(computeNoCoverageBackoffMs(6)).toBe(7 * 86_400_000);
+  });
+
+  it("planPatrolScope 跳过仍在 no_coverage 退避窗口内的作品", async () => {
+    const decision = await planPatrolScope({
+      candidates: [
+        { ...candidate("recent_miss"), consecutiveNoCoverage: 2, lastNoCoverageAt: "2026-09-19T12:00:00.000Z" },
+        { ...candidate("backoff_3"), consecutiveNoCoverage: 3, lastNoCoverageAt: "2026-09-19T00:00:00.000Z" },
+        { ...candidate("backoff_expired"), consecutiveNoCoverage: 3, lastNoCoverageAt: "2026-09-17T00:00:00.000Z" },
+        { ...candidate("backoff_6"), consecutiveNoCoverage: 6, lastNoCoverageAt: "2026-09-15T00:00:00.000Z" },
+      ],
+      lookupPolicy: lookupOf({}),
+      now: NOW,
+    });
+    expect(decision.included.map((c) => c.titleKey)).toEqual(["recent_miss", "backoff_expired"]);
+    expect(decision.skipped.map((s) => [s.titleKey, s.reason])).toEqual([
+      ["backoff_3", "no_coverage_backoff"],
+      ["backoff_6", "no_coverage_backoff"],
+    ]);
+  });
+
+  it("classifyNoCoverageReason 识别全部 6 类生产原因", () => {
+    expect(classifyNoCoverageReason("返回 任务已存在，请勿输入重复的链接地址")).toBe("offline_duplicate");
+    expect(classifyNoCoverageReason("markObtained 返回 SANDBOX_OBTAINED_NOT_VERIFIED")).toBe("unverified_on_disk");
+    expect(classifyNoCoverageReason("第25话 预定 2026-12-17 才播出")).toBe("not_yet_released");
+    expect(classifyNoCoverageReason("英语 scene 发布无中文字幕")).toBe("no_chinese_subs");
+    expect(classifyNoCoverageReason("78 条被片名预筛剔除")).toBe("prefilter_dropped");
+    expect(classifyNoCoverageReason("确实没有任何可用候选")).toBe("no_source");
   });
 });

@@ -243,8 +243,13 @@ async function failRun(
   message: string,
   now: () => string,
 ): Promise<ManualImportWorkerResult> {
-  const transitioned = transitionClaimedRunStatus(claimed.workflowRun, "failed", now());
-  await input.repository.saveWorkflowRunSnapshot({
+  // Mirror owner-ingest-worker: if status is already terminal (defensive), keep it
+  // instead of throwing and stranding the run in `running`.
+  const transitioned =
+    claimed.workflowRun.status === "running"
+      ? transitionClaimedRunStatus(claimed.workflowRun, "failed", now())
+      : claimed.workflowRun;
+  const base = {
     accountId: claimed.accountId,
     ...(claimed.connectedStorageId ? { connectedStorageId: claimed.connectedStorageId } : {}),
     title: claimed.title,
@@ -261,11 +266,25 @@ async function failRun(
       ],
     },
     episodes: claimed.episodes,
-    resourceSnapshots: claimed.resourceSnapshots,
-    decisions: claimed.decisions,
     transferAttempts: [],
     notifications: [],
-  });
+  };
+  try {
+    await input.repository.saveWorkflowRunSnapshot({
+      ...base,
+      resourceSnapshots: claimed.resourceSnapshots,
+      decisions: claimed.decisions,
+    });
+  } catch (error) {
+    console.error(
+      `[media-track] manual-import terminal write rejected for ${claimed.workflowRun.id}, retrying without children: ${String(error)}`,
+    );
+    await input.repository.saveWorkflowRunSnapshot({
+      ...base,
+      resourceSnapshots: [],
+      decisions: [],
+    });
+  }
   return {
     status: reason === "expired" ? "rejected" : "failed",
     workflowRunId: claimed.workflowRun.id,

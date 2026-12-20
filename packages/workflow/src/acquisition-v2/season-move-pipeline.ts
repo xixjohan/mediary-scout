@@ -102,6 +102,35 @@ export function validateCrossSeasonMoves(params: {
   }
 }
 
+const SUBTITLE_LANG_TOKENS = new Set([
+  "chs", "cht", "sc", "tc", "gb", "big5",
+  "eng", "en", "jpn", "jp", "ja", "kor", "ko",
+  "zh", "zhs", "zht", "chi", "zh-cn", "zh-tw", "zh-hk", "zh-hans", "zh-hant",
+  "jpsc", "jptc", "scjp", "tcjp", "bilingual", "forced", "sdh",
+]);
+
+function isSubtitleLangToken(token: string): boolean {
+  const lower = token.toLowerCase();
+  if (SUBTITLE_LANG_TOKENS.has(lower)) return true;
+  const parts = lower.split(/[-_&+]/).filter(Boolean);
+  return parts.length > 1 && parts.every((part) => SUBTITLE_LANG_TOKENS.has(part));
+}
+
+function extractSubtitleLangSuffix(origName: string): string {
+  const lastDot = origName.lastIndexOf(".");
+  const stem = lastDot >= 0 ? origName.slice(0, lastDot) : origName;
+  const parts = stem.split(".");
+  const suffixTokens: string[] = [];
+
+  for (let i = parts.length - 1; i >= 1 && suffixTokens.length < 2; i--) {
+    const part = parts[i]?.trim();
+    if (!part || !isSubtitleLangToken(part)) break;
+    suffixTokens.unshift(part.toLowerCase());
+  }
+
+  return suffixTokens.length > 0 ? `.${suffixTokens.join(".")}` : "";
+}
+
 function resolveStandardizedFileName(
   file: SimTreeFile,
   origName: string,
@@ -121,12 +150,18 @@ function resolveStandardizedFileName(
   }
 
   if (file.isSubtitle) {
-    const ext = origName.slice(origName.lastIndexOf("."));
-    const isInfix = origName.includes(".sc.") ? ".sc" : origName.includes(".tc.") ? ".tc" : "";
-    return `${cleanMediaTitle(showTitle)} - ${ep}${isInfix}${ext}`;
+    const lastDot = origName.lastIndexOf(".");
+    const ext = lastDot >= 0 ? origName.slice(lastDot) : "";
+    const langSuffix = extractSubtitleLangSuffix(origName);
+    return `${cleanMediaTitle(showTitle)} - ${ep}${langSuffix}${ext}`;
   }
 
   return null;
+}
+
+export interface StandardizeMovedFilesResult {
+  renamed: Array<{ fileId: string; from: string; to: string }>;
+  errors: Array<{ fileId: string; from: string; to: string; error: string }>;
 }
 
 /**
@@ -141,9 +176,10 @@ export async function standardizeMovedSeasonFiles(params: {
   stagingTree: readonly SimTreeFile[];
   showTitle?: string | undefined;
   season?: number | undefined;
-}): Promise<void> {
+}): Promise<StandardizeMovedFilesResult> {
   const { storage, targetDir, movedFileIds, stagingTree, showTitle, season } = params;
-  if (!showTitle || showTitle === "Show") return;
+  const result: StandardizeMovedFilesResult = { renamed: [], errors: [] };
+  if (!showTitle || showTitle === "Show") return result;
 
   for (const fileId of movedFileIds) {
     const file = stagingTree.find((f) => f.id === fileId);
@@ -157,9 +193,16 @@ export async function standardizeMovedSeasonFiles(params: {
           fileId,
           newName: standardName,
         });
-      } catch {
-        // Non-fatal if drive rename fails
+        result.renamed.push({ fileId, from: origName, to: standardName });
+      } catch (error) {
+        result.errors.push({
+          fileId,
+          from: origName,
+          to: standardName,
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     }
   }
+  return result;
 }

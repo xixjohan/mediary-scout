@@ -6,17 +6,13 @@ import { CheckSquare } from "lucide-react";
 import type {
   MediaLibrary,
   LibraryMediaItem,
-  LibraryScanProgressEvent,
   LibraryPathBinding,
   BatchRematchResponse,
 } from "@media-track/contracts";
 import {
-  SCAN_JOB_POLL_INTERVAL_MS,
-  isActiveScanJobStatus,
-  isTerminalScanJobStatus,
-  mapJobToProgressEvent,
-  type LibraryScanJob,
-} from "../library-scan-job";
+  buildLibraryItemsSearchParams,
+  useLibraryScanSync,
+} from "./use-library-scan-sync";
 import type { ConnectedStorageView } from "../../../lib/workflow-runtime";
 import { LibraryGrid } from "./library-grid";
 import { LibraryItemModal } from "./library-item-modal";
@@ -75,6 +71,7 @@ export function LibraryView({ initialLibraries, storages, canManage = true }: Li
   // 动态分类视图: "all" | "movie" | "tv" | "anime" | "folder" | "needs_review"
   const [viewCategory, setViewCategory] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
   const [, startTransition] = useTransition();
 
   // 批量多选状态
@@ -82,25 +79,34 @@ export function LibraryView({ initialLibraries, storages, canManage = true }: Li
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [batchProcessing, setBatchProcessing] = useState(false);
   const [batchResult, setBatchResult] = useState<BatchRematchResponse | null>(null);
+  const [batchError, setBatchError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const confirmDeleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 弹窗状态
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
 
-  // 扫描与进度状态：DB 作业为唯一事实源，SSE 仅加速通知
-  const [scanning, setScanning] = useState(false);
-  const [scanError, setScanError] = useState<string | null>(null);
-  const [scanEvent, setScanEvent] = useState<LibraryScanProgressEvent | null>(null);
-  const [jobId, setJobId] = useState<string | null>(null);
-  const jobIdRef = useRef<string | null>(null);
-  const finalizedJobIdRef = useRef<string | null>(null);
-  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (confirmDeleteTimerRef.current) {
+        clearTimeout(confirmDeleteTimerRef.current);
+        confirmDeleteTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
-    jobIdRef.current = jobId;
-  }, [jobId]);
+    if (!searchQuery.trim()) {
+      setDebouncedSearchQuery("");
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   const fetchLibraries = useCallback(async () => {
     try {
@@ -134,180 +140,58 @@ export function LibraryView({ initialLibraries, storages, canManage = true }: Li
     void fetchBindings();
   }, [fetchBindings]);
 
-  const fetchItems = useCallback(async () => {
+  const fetchItems = useCallback(async (signal?: AbortSignal) => {
     if (viewCategory === "folder") return;
 
     try {
       setLoading(true);
-      const params = new URLSearchParams();
-
-      if (viewCategory === "movie") params.set("type", "movie");
-      else if (viewCategory === "tv" || viewCategory === "anime") params.set("type", "tv");
-      else if (viewCategory === "needs_review") params.set("reviewStatus", "needs_review");
-
-      if (searchQuery.trim()) params.set("q", searchQuery.trim());
-      params.set("limit", "150");
-
-      const res = await fetch(`/api/library/${activeLibraryId}/items?${params.toString()}`);
+      const params = buildLibraryItemsSearchParams(viewCategory, debouncedSearchQuery);
+      const res = await fetch(
+        `/api/library/${activeLibraryId}/items?${params.toString()}`,
+        signal ? { signal } : undefined,
+      );
       if (res.ok) {
         const json = await res.json();
-        setItems(json.items || []);
+        if (!signal?.aborted) {
+          setItems(json.items || []);
+        }
       }
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
       console.error("加载影视条目失败:", err);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
-  }, [activeLibraryId, viewCategory, searchQuery]);
+  }, [activeLibraryId, viewCategory, debouncedSearchQuery]);
 
   useEffect(() => {
-    void fetchItems();
+    const controller = new AbortController();
+    void fetchItems(controller.signal);
+    return () => {
+      controller.abort();
+    };
   }, [fetchItems]);
 
-  /** 终态统一失效：RSC 库列表 + 绑定路径 + 条目，一次性触发，杜绝循环刷新。 */
-  const finalizeScan = useCallback(
-    (job: LibraryScanJob) => {
-      if (finalizedJobIdRef.current === job.id) return;
-      finalizedJobIdRef.current = job.id;
-      setScanning(false);
-      setJobId(null);
-      setScanEvent(mapJobToProgressEvent(job));
-      setScanError(job.status === "failed" ? job.error || job.message || "扫描失败" : null);
-      void fetchLibraries();
-      void fetchBindings();
-      void fetchItems();
-      router.refresh();
-    },
-    [fetchLibraries, fetchBindings, fetchItems, router],
-  );
+  const handleScanComplete = useCallback(() => {
+    void fetchLibraries();
+    void fetchBindings();
+    void fetchItems();
+    router.refresh();
+  }, [fetchLibraries, fetchBindings, fetchItems, router]);
 
-  /** 权威状态查询：轮询的裁判，SSE 只负责触发它提前执行。 */
-  const pollJob = useCallback(
-    async (activeJobId: string) => {
-      if (activeLibraryId === "all") return;
-      try {
-        const res = await fetch(
-          `/api/library/${activeLibraryId}/scan?jobId=${encodeURIComponent(activeJobId)}`,
-          { cache: "no-store" },
-        );
-        if (!res.ok) return;
-        const json = (await res.json()) as { job: LibraryScanJob | null };
-        const job = json.job;
-        if (!job) return;
-        setScanEvent(mapJobToProgressEvent(job));
-        if (isTerminalScanJobStatus(job.status)) {
-          finalizeScan(job);
-        } else {
-          setScanning(true);
-        }
-      } catch (err) {
-        console.warn("[LibraryView] 轮询扫描作业失败:", err);
-      }
-    },
-    [activeLibraryId, finalizeScan],
-  );
-
-  // 刷新页面后恢复进行中的扫描作业（进度已落库，不再只能靠内存事件）。
-  useEffect(() => {
-    if (activeLibraryId === "all") return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const res = await fetch(`/api/library/${activeLibraryId}/scan`, { cache: "no-store" });
-        if (!res.ok || cancelled) return;
-        const json = (await res.json()) as { job: LibraryScanJob | null };
-        const job = json.job;
-        if (!job || cancelled || !isActiveScanJobStatus(job.status)) return;
-        finalizedJobIdRef.current = null;
-        setJobId(job.id);
-        setScanning(true);
-        setScanEvent(mapJobToProgressEvent(job));
-      } catch (err) {
-        console.warn("[LibraryView] 恢复扫描作业失败:", err);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeLibraryId]);
-
-  // 以 DB 状态为准的定时轮询（终态即停）。
-  useEffect(() => {
-    if (!jobId || activeLibraryId === "all") return;
-    let cancelled = false;
-    const tick = async () => {
-      if (cancelled || finalizedJobIdRef.current === jobId) return;
-      await pollJob(jobId);
-      if (!cancelled && finalizedJobIdRef.current !== jobId) {
-        pollTimerRef.current = setTimeout(() => void tick(), SCAN_JOB_POLL_INTERVAL_MS);
-      }
-    };
-    void tick();
-    return () => {
-      cancelled = true;
-      if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
-    };
-  }, [jobId, activeLibraryId, pollJob]);
-
-  // SSE 低延迟加速通道：只触发一次权威回查，不据此判定终态。
-  // 不设置 onerror 的 close()，让浏览器按 SSE 规范自动重连。
-  useEffect(() => {
-    if (activeLibraryId === "all") return;
-    let es: EventSource | null = null;
-    try {
-      es = new EventSource(`/api/library/${activeLibraryId}/scan?stream=1`);
-      es.onmessage = () => {
-        const active = jobIdRef.current;
-        if (active) void pollJob(active);
-      };
-    } catch (err) {
-      console.warn("[LibraryView] SSE 通道不可用，回退到轮询:", err);
-    }
-    return () => {
-      es?.close();
-    };
-  }, [activeLibraryId, pollJob]);
-
-  const handleTriggerScan = async (forceFull = false, bindingId?: string) => {
-    if (activeLibraryId === "all") return;
-    setScanning(true);
-    setScanError(null);
-    finalizedJobIdRef.current = null;
-    try {
-      const res = await fetch(`/api/library/${activeLibraryId}/scan`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          forceFullScan: forceFull,
-          ...(bindingId ? { bindingId } : {}),
-        }),
-      });
-      const json = (await res.json()) as { jobId?: string; error?: string };
-      if (!res.ok || !json.jobId) {
-        setScanError(json.error || "启动扫描失败");
-        setScanning(false);
-        return;
-      }
-      setJobId(json.jobId);
-    } catch (err) {
-      setScanError(err instanceof Error ? err.message : "启动扫描网络异常");
-      setScanning(false);
-    }
-  };
-
-  const handleCancelScan = async () => {
-    const active = jobId;
-    if (!active || activeLibraryId === "all") return;
-    try {
-      await fetch(
-        `/api/library/${activeLibraryId}/scan?jobId=${encodeURIComponent(active)}`,
-        { method: "DELETE" },
-      );
-      await pollJob(active);
-    } catch (err) {
-      console.warn("[LibraryView] 取消扫描失败:", err);
-    }
-  };
+  const {
+    scanning,
+    scanError,
+    scanEvent,
+    handleTriggerScan,
+    handleCancelScan,
+  } = useLibraryScanSync({
+    activeLibraryId,
+    canManage,
+    onScanComplete: handleScanComplete,
+  });
 
   const handleToggleSelect = (id: string) => {
     setSelectedIds((prev) => {
@@ -335,18 +219,24 @@ export function LibraryView({ initialLibraries, storages, canManage = true }: Li
   const handleBatchRematch = async () => {
     if (selectedIds.size === 0) return;
     setBatchProcessing(true);
+    setBatchError(null);
     try {
       const res = await fetch("/api/library/items/batch-rematch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ itemIds: Array.from(selectedIds) }),
       });
-      const data = (await res.json()) as BatchRematchResponse;
+      const data = (await res.json().catch(() => null)) as (BatchRematchResponse & { error?: string }) | null;
+      if (!res.ok || !data || !Array.isArray(data.results)) {
+        setBatchError(data?.error || `批量 AI 匹配失败 (HTTP ${res.status})`);
+        return;
+      }
       setBatchResult(data);
       setSelectedIds(new Set());
       setIsSelecting(false);
       void fetchItems();
     } catch (err) {
+      setBatchError(err instanceof Error ? err.message : "批量 AI 匹配网络异常");
       console.error("批量 AI 匹配错误:", err);
     } finally {
       setBatchProcessing(false);
@@ -356,15 +246,23 @@ export function LibraryView({ initialLibraries, storages, canManage = true }: Li
   const handleBatchAccept = async () => {
     if (selectedIds.size === 0) return;
     setBatchProcessing(true);
+    setBatchError(null);
     try {
-      await fetch("/api/library/items/batch-action", {
+      const res = await fetch("/api/library/items/batch-action", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ itemIds: Array.from(selectedIds), action: "accept" }),
       });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        setBatchError(data?.error || `批量审核通过失败 (HTTP ${res.status})`);
+        return;
+      }
       setSelectedIds(new Set());
       setIsSelecting(false);
       void fetchItems();
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : "批量审核通过网络异常");
     } finally {
       setBatchProcessing(false);
     }
@@ -374,20 +272,36 @@ export function LibraryView({ initialLibraries, storages, canManage = true }: Li
     if (selectedIds.size === 0) return;
     if (!confirmDelete) {
       setConfirmDelete(true);
-      setTimeout(() => setConfirmDelete(false), 4000);
+      if (confirmDeleteTimerRef.current) clearTimeout(confirmDeleteTimerRef.current);
+      confirmDeleteTimerRef.current = setTimeout(() => {
+        confirmDeleteTimerRef.current = null;
+        setConfirmDelete(false);
+      }, 4000);
       return;
+    }
+    if (confirmDeleteTimerRef.current) {
+      clearTimeout(confirmDeleteTimerRef.current);
+      confirmDeleteTimerRef.current = null;
     }
     setConfirmDelete(false);
     setBatchProcessing(true);
+    setBatchError(null);
     try {
-      await fetch("/api/library/items/batch-action", {
+      const res = await fetch("/api/library/items/batch-action", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ itemIds: Array.from(selectedIds), action: "delete" }),
       });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        setBatchError(data?.error || `批量删除失败 (HTTP ${res.status})`);
+        return;
+      }
       setSelectedIds(new Set());
       setIsSelecting(false);
       void fetchItems();
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : "批量删除网络异常");
     } finally {
       setBatchProcessing(false);
     }
@@ -461,6 +375,12 @@ export function LibraryView({ initialLibraries, storages, canManage = true }: Li
         </div>
       )}
 
+      {batchError && (
+        <div style={{ marginBottom: "1rem", padding: "0.75rem 1rem", background: "rgba(239, 68, 68, 0.15)", border: "1px solid rgba(239, 68, 68, 0.3)", color: "#ef4444", borderRadius: "8px", fontSize: "0.85rem" }}>
+          批量操作异常: {batchError}
+        </div>
+      )}
+
       {scanError && (
         <div style={{ marginBottom: "1rem", padding: "0.75rem 1rem", background: "rgba(239, 68, 68, 0.15)", border: "1px solid rgba(239, 68, 68, 0.3)", color: "#ef4444", borderRadius: "8px", fontSize: "0.85rem" }}>
           扫描异常: {scanError}
@@ -513,14 +433,16 @@ export function LibraryView({ initialLibraries, storages, canManage = true }: Li
           >
             请点击下方或顶栏的“库设置与路径”绑定 115 或夸克等云端目录。系统将自动建立多版本索引、递归刮削海报并识别音画质规格。
           </p>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => setShowSettingsModal(true)}
-            style={{ padding: "0.6rem 1.5rem", fontSize: "0.9rem" }}
-          >
-            ⚙️ 立即绑定网盘目录
-          </button>
+          {canManage && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setShowSettingsModal(true)}
+              style={{ padding: "0.6rem 1.5rem", fontSize: "0.9rem" }}
+            >
+              ⚙️ 立即绑定网盘目录
+            </button>
+          )}
         </div>
       ) : (
         <LibraryGrid
@@ -542,6 +464,12 @@ export function LibraryView({ initialLibraries, storages, canManage = true }: Li
           onBatchAccept={() => { void handleBatchAccept(); }}
           onBatchDelete={() => { void handleBatchDelete(); }}
           onCancel={() => {
+            if (confirmDeleteTimerRef.current) {
+              clearTimeout(confirmDeleteTimerRef.current);
+              confirmDeleteTimerRef.current = null;
+            }
+            setConfirmDelete(false);
+            setBatchError(null);
             setSelectedIds(new Set());
             setIsSelecting(false);
           }}
@@ -568,6 +496,7 @@ export function LibraryView({ initialLibraries, storages, canManage = true }: Li
           onClose={() => setShowSettingsModal(false)}
           onUpdated={() => {
             void fetchLibraries();
+            void fetchBindings();
             void fetchItems();
           }}
           onTriggerScan={(bindingId) => {

@@ -48,9 +48,6 @@
     }
   },
   "apps/web/features/acquisition/application/worker-runner-service.ts": {
-    "complexity": {
-      "count": 2
-    },
     "max-lines": {
       "count": 1
     }

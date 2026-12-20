@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { parseEpisodeCode } from "@media-track/workflow";
 
 /**
  * 剧集整理的响应构造。
@@ -18,6 +19,8 @@ export interface TvOrganizeResponseInput {
   placedEpisodes: string[];
   totalArchived: number;
   reconciled: { totalReconciledSeasons: number; totalReconciledEpisodes: number };
+  /** 当前季号兜底（仅在 episodeCode 本身无法解析季号时使用）。 */
+  currentSeasonNumber?: number | undefined;
 }
 
 const NO_STORE = { "Cache-Control": "no-store" } as const;
@@ -57,7 +60,7 @@ export function buildTvOrganizeResponse(input: TvOrganizeResponseInput): NextRes
         fileId: code,
         fileName: code,
         episodeCode: code,
-        seasonNumber: 1,
+        seasonNumber: parseEpisodeCode(code)?.seasonNumber ?? input.currentSeasonNumber ?? 1,
       })),
     },
     { status: 200, headers: NO_STORE },

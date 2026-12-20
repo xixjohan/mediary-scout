@@ -9,6 +9,12 @@ import type {
   TransferStatus,
   VerifiedFile,
 } from "../domain/domain.js";
+import {
+  isOfflineTaskCompleted,
+  reconcileDuplicateOfflineTask,
+  transferMessage,
+  transferOutcome,
+} from "./pan115-offline-recovery.js";
 import { episodeCodeFromFileName } from "../domain/episode-code.js";
 import { isExtensionlessVideoName } from "../execution/extensionless-video.js";
 import { collectLandedVideos, isPan115DirectoryItem, normalizeLandedExtensions } from "./landed-media.js";
@@ -669,11 +675,25 @@ export class Storage115Executor implements StorageExecutor {
     // acceptance. Confirm that in a short window; a miss is never waited out.
     const offlineInfoHash = offline ? infoHashFromMagnet(stringValue(input.candidate.providerPayload["url"])) : null;
     // Only a task THIS call created is ours to cancel; "任务已存在" is a prior task.
-    const createdByThisCall = offline && action.ok && !action.alreadyTransferred;
-    // 115 reporting the task COMPLETED means a not-yet-listed file is a lagging
-    // index — never cancelled, never a miss.
+    let createdByThisCall = offline && action.ok && !action.alreadyTransferred;
     let offlineTaskComplete = false;
-    if (action.ok && offline) {
+    let duplicateOfflineNote: string | null = null;
+    if (action.ok && offline && action.alreadyTransferred && offlineInfoHash) {
+      const reconciled = await reconcileDuplicateOfflineTask({
+        infoHash: offlineInfoHash,
+        initialAction: action,
+        findTask: (hash) => this.findOfflineTask(hash),
+        removeTask: (hash) =>
+          this.callApi("removeOfflineTask", () => this.api.removeOfflineTask({ infoHashes: [hash] })),
+        resubmit: () => this.executeCandidateTransfer(input.candidate, safeDirectoryId),
+        isRiskControlError: (error) => error instanceof Pan115RiskControlError,
+      });
+      action = reconciled.action;
+      createdByThisCall = reconciled.createdByThisCall;
+      offlineTaskComplete = reconciled.offlineTaskComplete;
+      duplicateOfflineNote = reconciled.note;
+    }
+    if (action.ok && offline && (!action.alreadyTransferred || offlineTaskComplete)) {
       let remaining = this.offlineMaterializeAttempts;
       let extendedForCompletion = false;
       while (remaining > 0) {
@@ -686,7 +706,7 @@ export class Storage115Executor implements StorageExecutor {
         if (landed) break;
         if (offlineInfoHash) {
           const task = await this.findOfflineTask(offlineInfoHash);
-          if (task && (/成功|完成/.test(task.statusText) || task.percentDone >= 100)) offlineTaskComplete = true;
+          if (task && isOfflineTaskCompleted(task)) offlineTaskComplete = true;
         }
         if (offlineTaskComplete && !extendedForCompletion) {
           // One-time grace for a confirmed 秒传 whose listing is slow (≤ 2× attempts).
@@ -750,7 +770,10 @@ export class Storage115Executor implements StorageExecutor {
       workflowRunId: input.workflowRunId,
       candidateId: input.candidate.id,
       status,
-      providerMessage: transferMessage(input.candidate, action, outcome, landingReadError, offlineTaskComplete),
+      providerMessage:
+        status === "succeeded"
+          ? transferMessage(input.candidate, action, outcome, landingReadError, offlineTaskComplete)
+          : duplicateOfflineNote ?? transferMessage(input.candidate, action, outcome, landingReadError, offlineTaskComplete),
       materializedFileIds,
       outcome,
       ...(offline
@@ -1714,57 +1737,6 @@ function transferStatus(action: Pan115ActionResult, materializedFileIds: string[
   if (materializedFileIds.length > 0) return "succeeded";
   if (!action.ok) return action.alreadyTransferred ? "no_target_change" : "failed";
   return "no_target_change";
-}
-
-function transferOutcome(facts: {
-  action: Pan115ActionResult;
-  materializedFileIds: string[];
-  submitError: string | null;
-  landingReadFailed: boolean;
-  offline: boolean;
-  createdByThisCall: boolean;
-  offlineTaskComplete: boolean;
-  cancellation: OfflineTaskFacts["cancellation"];
-}): TransferOutcome {
-  if (facts.materializedFileIds.length > 0) return "landed";
-  if (facts.submitError !== null || facts.landingReadFailed) return "unknown";
-  if (!facts.action.ok && !facts.action.alreadyTransferred) {
-    return isSystemicTransferBlockMessage(facts.action.message) ? "account_blocked" : "rejected";
-  }
-  if (!facts.offline) return "accepted_pending";
-  if (!facts.createdByThisCall || facts.offlineTaskComplete) return "accepted_pending";
-  if (facts.cancellation === "confirmed") return "instant_miss";
-  // No identifiable task to cancel (ed2k) may still be downloading.
-  if (facts.cancellation === "not_attempted") return "accepted_pending";
-  return "unknown";
-}
-
-function transferMessage(
-  candidate: ResourceCandidate,
-  action: Pan115ActionResult,
-  outcome: TransferOutcome,
-  landingReadError: string | null,
-  offlineTaskComplete: boolean,
-): string {
-  switch (outcome) {
-    case "landed":
-      return action.ok ? action.message : `landed despite response: ${action.message}`;
-    case "instant_miss":
-      return "115 秒传 miss (instant miss): no cached copy, offline task cancelled";
-    case "rejected":
-    case "account_blocked":
-      return action.message;
-    case "unknown":
-      if (landingReadError) return `transfer outcome unknown: landing read failed (${landingReadError})`;
-      if (!action.ok) return `transfer outcome unknown: ${action.message}`;
-      return "transfer outcome unknown: offline task cancellation not confirmed";
-    default:
-      break;
-  }
-  if (action.alreadyTransferred) return action.message || "任务已存在";
-  if (offlineTaskComplete) return "115 秒传 confirmed (下载成功); file listing lagging";
-  const kind = candidate.type === "magnet" ? "offline task" : "transfer";
-  return `${kind} accepted; landing pending, not cancelled`;
 }
 
 function parseShareUrl(url: string): { shareCode: string; receiveCode: string } | null {

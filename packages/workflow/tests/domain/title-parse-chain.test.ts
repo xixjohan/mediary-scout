@@ -91,6 +91,29 @@ describe("TitleParseChain & Parsing Strategies", () => {
     expect(res?.tmdbId).toBe(202345);
   });
 
+  it("StandardTitleYearFolderStrategy picks 2017 instead of 2049 for Blade.Runner.2049.2017.1080p", () => {
+    const res = parseTitleWithChain({
+      folderName: "Blade.Runner.2049.2017.1080p",
+    });
+    expect(res).not.toBeNull();
+    expect(res?.title).toBe("Blade Runner 2049");
+    expect(res?.year).toBe(2017);
+  });
+
+  it("ReleaseGroupFilenameStrategy does not truncate PS5/CS2/Class01/Miss10 as season markers", () => {
+    const strategy = new ReleaseGroupFilenameStrategy();
+    expect(strategy.parse({ folderName: "PS5.Showcase.2024.1080p" })?.title).toBe("PS5 Showcase");
+    expect(strategy.parse({ folderName: "CS2.Major.2024.1080p" })?.title).toBe("CS2 Major");
+    expect(strategy.parse({ folderName: "Class01.2024.1080p" })?.title).toBe("Class01");
+    expect(strategy.parse({ folderName: "Miss10.2024.1080p" })?.title).toBe("Miss10");
+  });
+
+  it("AnimeFansubPatternStrategy does not truncate hyphenated titles like 86-Eight-Six or Re-0", () => {
+    const strategy = new AnimeFansubPatternStrategy();
+    expect(strategy.parse({ folderName: "[ANi] 86-Eight-Six - 01 [1080P].mp4" })?.title).toBe("86 Eight Six");
+    expect(strategy.parse({ folderName: "[Sub] Re-0 - 01 [1080P].mp4" })?.title).toBe("Re 0");
+  });
+
   it("returns null for unparseable short garbage string", () => {
     const res = parseTitleWithChain({
       folderName: "a",

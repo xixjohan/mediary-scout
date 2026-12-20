@@ -39,7 +39,7 @@ export function SearchNavLink({
   const router = useRouter();
   return (
     <Link
-      prefetch={true}
+      prefetch={false}
       className={`nav-item ${active ? "is-active" : ""}`}
       href={`${basePath}?tab=search&q=${encodeURIComponent(knownQuery)}`}
       onClick={(event) => {

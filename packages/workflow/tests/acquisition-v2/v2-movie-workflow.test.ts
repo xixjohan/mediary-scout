@@ -160,11 +160,30 @@ describe("runMovieAcquisitionV2 — obtained comes from the AGENT'S coverage, ne
     });
 
     expect(result.episodes[0]!.obtained).toBe(false);
+    expect(result.status).toBe("failed");
     expect(result.notification.report?.status).toBe("failed");
     expect(result.notification.body).toContain("转存失败");
     expect(result.notification.body).toContain("配额");
     expect(result.notification.body).not.toContain("暂未找到");
     expect(result.notification.kind).toBe("transfer_failed");
+  });
+
+  it("honors request.qualityPreference='medium' as '1080p' instead of hardcoded '4K'", async () => {
+    const result = await runMovieAcquisitionV2({
+      title,
+      resourceProvider: emptyProvider(),
+      storage: new FakeStorageExecutor(),
+      qualityPreference: "medium",
+      model: scriptModel([
+        { tool: "searchResources", input: { keyword: "盗梦空间" } },
+        { tool: "reportNoCoverage", input: { reason: "no candidates" } },
+      ]),
+      workflowRunId: "run-m-quality",
+      moviesParentDirectoryId: "movies_root",
+      now: () => "2026-06-14T00:00:00.000Z",
+    });
+
+    expect(result.season.qualityPreference).toBe("1080p");
   });
 
   it("obtained TRUE when the agent declares MOVIE coverage (the mark, backed by the landed film)", async () => {

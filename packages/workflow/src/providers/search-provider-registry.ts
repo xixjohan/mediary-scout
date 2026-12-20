@@ -221,7 +221,11 @@ export class SearchProviderRegistry implements ResourceProvider {
       entries.map(async (entry) => {
         try {
           const res = await entry.provider.search(input);
-          this.recordSuccess(entry);
+          if (isSnapshotFailure(res)) {
+            this.recordFailure(entry, nowMs);
+          } else {
+            this.recordSuccess(entry);
+          }
           return { entry, res };
         } catch (err) {
           this.recordFailure(entry, nowMs);
@@ -288,12 +292,17 @@ export class SearchProviderRegistry implements ResourceProvider {
         entry.provider
           .search(input)
           .then((res) => {
-            this.recordSuccess(entry);
+            const failed = isSnapshotFailure(res);
+            if (failed) {
+              this.recordFailure(entry, nowMs);
+            } else {
+              this.recordSuccess(entry);
+            }
             completed += 1;
-            if (!resolved && res.candidates.length > 0) {
+            if (!resolved && !failed && res.candidates.length > 0) {
               resolved = true;
               resolve(res);
-            } else if (!fallbackSnapshot) {
+            } else if (!fallbackSnapshot || (isSnapshotFailure(fallbackSnapshot) && !failed)) {
               fallbackSnapshot = res;
             }
             if (completed >= entries.length && !resolved) {
@@ -332,7 +341,11 @@ export class SearchProviderRegistry implements ResourceProvider {
     for (const entry of entries) {
       try {
         const snapshot = await entry.provider.search(input);
-        this.recordSuccess(entry);
+        if (isSnapshotFailure(snapshot)) {
+          this.recordFailure(entry, nowMs);
+        } else {
+          this.recordSuccess(entry);
+        }
         if (snapshot.candidates.length > 0) {
           return snapshot;
         }
@@ -369,6 +382,11 @@ function dedupeKey(candidate: ResourceCandidate): string {
 function createSnapshotId(keyword: string, sources: string[], workflowRunId?: string): string {
   const hash = createHash("sha1").update(`${keyword}:${sources.join(",")}`).digest("hex").slice(0, 8);
   return workflowRunId ? `snap_${workflowRunId}_${hash}` : `snap_${hash}`;
+}
+
+function isSnapshotFailure(snapshot: ResourceSnapshot): boolean {
+  const status = snapshot.sourceHealth?.status;
+  return status === "unreachable" || status === "protocol_error";
 }
 
 function memberStatus(status: string | undefined): SourceStatus {

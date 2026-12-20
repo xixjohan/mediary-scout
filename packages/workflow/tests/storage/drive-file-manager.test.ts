@@ -117,6 +117,45 @@ describe("drive-file-manager", () => {
         { id: "unknown_folder_99", name: "未知分类" },
       ]);
     });
+
+    it("updates parentId when a directory moves and supports invalidate()", () => {
+      const cache = new DriveDirectoryCache(opts);
+      cache.recordChildren("movies_1", [
+        {
+          id: "folder_x",
+          name: "SharedName",
+          isFolder: true,
+          sizeBytes: 0,
+          updatedAt: "",
+          type: "folder",
+          extension: "",
+        },
+      ]);
+      expect(cache.getNode("folder_x")?.parentId).toBe("movies_1");
+
+      // Same name, new parent -> parentId MUST be updated
+      cache.recordChildren("tv_2", [
+        {
+          id: "folder_x",
+          name: "SharedName",
+          isFolder: true,
+          sizeBytes: 0,
+          updatedAt: "",
+          type: "folder",
+          extension: "",
+        },
+      ]);
+      expect(cache.getNode("folder_x")?.parentId).toBe("tv_2");
+
+      cache.invalidate("folder_x");
+      expect(cache.getNode("folder_x")).toBeUndefined();
+
+      cache.setNode("folder_y", { name: "Temp", parentId: "movies_1" });
+      cache.invalidate();
+      expect(cache.getNode("folder_y")).toBeUndefined();
+      // Presets remain available after full invalidate
+      expect(cache.getNode("root_0")?.name).toBe("根目录");
+    });
   });
 
   describe("FakeFileManagerAdapter", () => {
@@ -210,6 +249,22 @@ describe("drive-file-manager", () => {
   });
 
   describe("createDriveFileManager factory", () => {
+    it("throws UNSUPPORTED_DRIVE_PROVIDER for unknown providers instead of returning FakeFileManagerAdapter", () => {
+      const prev = process.env.MEDIA_TRACK_STORAGE_ADAPTER;
+      try {
+        delete process.env.MEDIA_TRACK_STORAGE_ADAPTER;
+        expect(() =>
+          createDriveFileManager({
+            storageId: "cs_uc",
+            provider: "uc" as any,
+          }),
+        ).toThrow("UNSUPPORTED_DRIVE_PROVIDER");
+      } finally {
+        if (prev === undefined) delete process.env.MEDIA_TRACK_STORAGE_ADAPTER;
+        else process.env.MEDIA_TRACK_STORAGE_ADAPTER = prev;
+      }
+    });
+
     it("creates FakeFileManagerAdapter when MEDIA_TRACK_STORAGE_ADAPTER=fake", () => {
       const prev = process.env.MEDIA_TRACK_STORAGE_ADAPTER;
       try {

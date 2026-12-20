@@ -82,6 +82,7 @@ export function MediaFilterBar({
           {MEDIA_TYPES.map((t) => (
             <Link
               key={t.id}
+              prefetch={false}
               className={`filter-pill ${activeType === t.id ? "is-active" : ""}`}
               href={buildFilterHref(basePath, currentParams, { type: t.id })}
               scroll={false}
@@ -101,6 +102,7 @@ export function MediaFilterBar({
           {COUNTRY_TAGS.map((c) => (
             <Link
               key={c.id}
+              prefetch={false}
               className={`filter-pill ${activeCountry === c.id ? "is-active" : ""}`}
               href={buildFilterHref(basePath, currentParams, { country: c.id })}
               scroll={false}
@@ -120,6 +122,7 @@ export function MediaFilterBar({
           {GENRE_TAGS.map((g) => (
             <Link
               key={g.id}
+              prefetch={false}
               className={`filter-pill ${activeGenre === g.id ? "is-active" : ""}`}
               href={buildFilterHref(basePath, currentParams, { genre: g.id })}
               scroll={false}
@@ -138,6 +141,7 @@ export function MediaFilterBar({
             {YEAR_TAGS.map((y) => (
               <Link
                 key={y.id}
+                prefetch={false}
                 className={`filter-pill ${activeYear === y.id ? "is-active" : ""}`}
                 href={buildFilterHref(basePath, currentParams, { year: y.id })}
                 scroll={false}
@@ -156,6 +160,7 @@ export function MediaFilterBar({
             {SORT_OPTIONS.map((s) => (
               <Link
                 key={s.id}
+                prefetch={false}
                 className={`filter-pill ${activeSort === s.id ? "is-active" : ""}`}
                 href={buildFilterHref(basePath, currentParams, { sort: s.id })}
                 scroll={false}

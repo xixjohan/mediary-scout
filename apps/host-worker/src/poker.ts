@@ -22,6 +22,10 @@ export interface PokerDeps {
   pollMs: number;
   /** 巡检 poke 的最小间隔（ms）。 */
   sweepEveryMs: number;
+  /** 单次 HTTP poke 的超时时间（ms），默认 60s，防止 Web 挂死冻结 worker。 */
+  timeoutMs?: number;
+  /** 巡检失败后的短退避重试间隔（ms），默认 60s，避免睡满 sweepEveryMs（15 分钟）。 */
+  sweepRetryBackoffMs?: number;
   /** 可注入的 fetch（测试）。 */
   fetchImpl: typeof fetch;
   /** 可注入的等待（测试）。 */
@@ -39,38 +43,80 @@ export interface WorkerPoker {
   stop: () => void;
 }
 
+const DEFAULT_POKE_TIMEOUT_MS = 60_000;
+const DEFAULT_SWEEP_RETRY_BACKOFF_MS = 60_000;
+
+/**
+ * 与 packages/workflow/src/domain/fetch-with-timeout.ts 语义一致：
+ * host-worker 保持零依赖不引入 workspace 包，直接用原生 AbortSignal.timeout。
+ */
+async function fetchWithTimeout(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+  return fetchImpl(url, { ...init, signal });
+}
+
 export function createWorkerPoker(deps: PokerDeps): WorkerPoker {
   let stopped = false;
   let lastSweepAt = Number.NEGATIVE_INFINITY;
+  let nextSweepRetryAt = Number.NEGATIVE_INFINITY;
+  const timeoutMs = deps.timeoutMs ?? DEFAULT_POKE_TIMEOUT_MS;
+  const sweepRetryBackoffMs = deps.sweepRetryBackoffMs ?? DEFAULT_SWEEP_RETRY_BACKOFF_MS;
 
   async function poke(path: string): Promise<{ ok: boolean; status: number; body: string }> {
     const headers: Record<string, string> = {};
     if (deps.workerSecret) {
       headers["x-media-track-worker-secret"] = deps.workerSecret;
     }
-    const response = await deps.fetchImpl(`${deps.baseUrl}${path}`, {
-      method: "POST",
-      headers,
-    });
+    const response = await fetchWithTimeout(
+      deps.fetchImpl,
+      `${deps.baseUrl}${path}`,
+      {
+        method: "POST",
+        headers,
+      },
+      timeoutMs,
+    );
     return { ok: response.ok, status: response.status, body: await response.text() };
   }
 
   function isIdle(body: string): boolean {
     try {
-      return (JSON.parse(body) as { status?: string }).status === "idle";
+      const parsed = JSON.parse(body) as { status?: unknown } | null;
+      if (!parsed || typeof parsed !== "object" || typeof parsed.status !== "string") {
+        deps.log(`[host-worker] unexpected run-next payload (treating as idle): ${body.slice(0, 200)}`);
+        return true;
+      }
+      return parsed.status === "idle";
     } catch {
-      return false; // 解不动就别当 idle，立刻重试
+      // 非 JSON 响应必须按 idle 处理并等待 pollMs，避免无限 tight-loop 轰炸 /run-next。
+      deps.log(`[host-worker] non-JSON run-next response (treating as idle): ${body.slice(0, 200)}`);
+      return true;
     }
   }
 
   async function sweepIfDue(): Promise<void> {
-    if (deps.now() - lastSweepAt < deps.sweepEveryMs) {
+    const now = deps.now();
+    if (now - lastSweepAt < deps.sweepEveryMs || now < nextSweepRetryAt) {
       return;
     }
-    lastSweepAt = deps.now();
-    const result = await poke("/api/workflows/run-type3");
-    if (!result.ok) {
-      deps.log(`[host-worker] sweep poke failed (HTTP ${result.status}): ${result.body.slice(0, 200)}`);
+    try {
+      const result = await poke("/api/workflows/run-type3");
+      if (!result.ok) {
+        nextSweepRetryAt = deps.now() + sweepRetryBackoffMs;
+        deps.log(`[host-worker] sweep poke failed (HTTP ${result.status}): ${result.body.slice(0, 200)}`);
+        return;
+      }
+      lastSweepAt = deps.now();
+      nextSweepRetryAt = Number.NEGATIVE_INFINITY;
+    } catch (error) {
+      nextSweepRetryAt = deps.now() + sweepRetryBackoffMs;
+      throw error;
     }
   }
 

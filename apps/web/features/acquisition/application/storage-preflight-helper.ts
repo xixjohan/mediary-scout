@@ -124,6 +124,27 @@ async function executeTvSeasonAdoption(
   };
 }
 
+async function resolveTvInspectionContext(input: {
+  executionAccountId: string;
+  workspaceId: string | null;
+  repo: WorkflowRepository;
+  mediaType: MediaTitle["type"];
+}): Promise<{ fileManager: NonNullable<Awaited<ReturnType<typeof getAccountDriveFileManager>>>; categoryParentId: string } | null> {
+  const fileManager = await getAccountDriveFileManager(input.executionAccountId, input.workspaceId);
+  if (!fileManager) return null;
+
+  const storageRecord = input.workspaceId
+    ? await input.repo.getConnectedStorageById(input.workspaceId)
+    : null;
+
+  const categoryCid =
+    input.mediaType === "anime"
+      ? (storageRecord?.animeCid ?? storageRecord?.tvCid ?? undefined)
+      : (storageRecord?.tvCid ?? storageRecord?.animeCid ?? undefined);
+
+  return { fileManager, categoryParentId: categoryCid || "0" };
+}
+
 /**
  * 剧集季订阅前置探测：全量存在则直接标记完成，部分存在则标记已有集数并让后台仅补全缺集
  */
@@ -136,21 +157,21 @@ export async function tryInspectAndAdoptTv(input: {
   sharedMode: boolean;
 }): Promise<{ adopted: boolean; result?: CandidateTrackingRequestResult }> {
   try {
-    const fileManager = await getAccountDriveFileManager(input.executionAccountId, input.workspaceId);
-    if (!fileManager) return { adopted: false };
+    const ctx = await resolveTvInspectionContext({
+      executionAccountId: input.executionAccountId,
+      workspaceId: input.workspaceId,
+      repo: input.repo,
+      mediaType: input.target.title.type,
+    });
+    if (!ctx) return { adopted: false };
 
-    const storageRecord = input.workspaceId
-      ? await input.repo.getConnectedStorageById(input.workspaceId)
-      : null;
-
-    const categoryCid = storageRecord?.tvCid ?? storageRecord?.animeCid ?? undefined;
     const inspectRes = await inspectStorageBeforeAcquisition({
-      storage: fileManager,
+      storage: ctx.fileManager,
       mediaKind: "tv",
       title: input.target.title.title,
       year: input.target.title.year,
       tmdbId: input.target.title.tmdbId,
-      categoryParentId: categoryCid || "0",
+      categoryParentId: ctx.categoryParentId,
       seasons: [
         {
           seasonNumber: input.target.season.seasonNumber,
@@ -188,6 +209,7 @@ export interface SeriesTargetInput {
     latestAiredEpisode: number;
   }>;
   keyword: string;
+  qualityPreference?: string | undefined;
 }
 
 interface SeriesAdoptionContext {
@@ -213,7 +235,7 @@ async function adoptAllFullSeasons(
       mediaTitleId: ctx.target.title.id,
       seasonNumber: s.seasonNumber,
       status: "completed",
-      qualityPreference: "4K",
+      qualityPreference: ctx.target.qualityPreference || "4K",
       storageDirectoryId: sRes.seasonDirectoryId ?? inspectRes.showDirectoryId ?? "0",
       totalEpisodes: s.totalEpisodes,
       latestAiredEpisode: s.latestAiredEpisode,
@@ -257,21 +279,21 @@ export async function tryInspectAndAdoptSeries(input: {
   sharedMode: boolean;
 }): Promise<{ adopted: boolean; result?: CandidateTrackingRequestResult }> {
   try {
-    const fileManager = await getAccountDriveFileManager(input.executionAccountId, input.workspaceId);
-    if (!fileManager) return { adopted: false };
+    const ctx = await resolveTvInspectionContext({
+      executionAccountId: input.executionAccountId,
+      workspaceId: input.workspaceId,
+      repo: input.repo,
+      mediaType: input.target.title.type,
+    });
+    if (!ctx) return { adopted: false };
 
-    const storageRecord = input.workspaceId
-      ? await input.repo.getConnectedStorageById(input.workspaceId)
-      : null;
-
-    const categoryCid = storageRecord?.tvCid ?? storageRecord?.animeCid ?? undefined;
     const inspectRes = await inspectStorageBeforeAcquisition({
-      storage: fileManager,
+      storage: ctx.fileManager,
       mediaKind: "tv",
       title: input.target.title.title,
       year: input.target.title.year,
       tmdbId: input.target.title.tmdbId,
-      categoryParentId: categoryCid || "0",
+      categoryParentId: ctx.categoryParentId,
       seasons: input.target.seasons.map((s) => ({
         seasonNumber: s.seasonNumber,
         totalEpisodes: s.totalEpisodes,

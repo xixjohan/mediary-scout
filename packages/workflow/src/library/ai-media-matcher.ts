@@ -7,6 +7,8 @@
 
 import { generateText } from "ai";
 import type { LanguageModel } from "ai";
+import { z } from "zod";
+import { mapWithConcurrency } from "@media-track/shared";
 import type {
   BatchRematchItemResult,
   BatchRematchResponse,
@@ -32,14 +34,73 @@ export interface AiMatchOptions {
   signal?: AbortSignal;
 }
 
-interface ParsedAiResult {
-  id: string;
-  standardTitle: string;
-  originalTitle?: string | undefined;
-  year?: number | null | undefined;
-  seasonNumber?: number | undefined;
-  mediaType?: "movie" | "tv" | undefined;
-  suggestedQuery?: string | undefined;
+const ParsedAiResultSchema = z.object({
+  id: z.string().min(1),
+  standardTitle: z.string().min(1),
+  originalTitle: z.string().optional(),
+  year: z.number().int().min(1880).max(2100).nullable().optional(),
+  seasonNumber: z.number().int().positive().optional(),
+  mediaType: z.enum(["movie", "tv"]).optional(),
+  suggestedQuery: z.string().optional(),
+});
+
+type ParsedAiResult = z.infer<typeof ParsedAiResultSchema>;
+
+function stripMarkdownFences(raw: string): string {
+  const trimmed = raw.trim();
+  const fenced = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i.exec(trimmed);
+  return fenced?.[1]?.trim() ?? trimmed;
+}
+
+/**
+ * Safely extract and parse the first balanced JSON array from LLM output,
+ * ignoring stray brackets inside string literals or surrounding prose.
+ */
+function extractJsonArray(raw: string): unknown[] | null {
+  const cleaned = stripMarkdownFences(raw);
+  try {
+    const direct: unknown = JSON.parse(cleaned);
+    if (Array.isArray(direct)) return direct;
+  } catch {
+    // Fall through to balanced bracket scanner
+  }
+
+  for (let start = cleaned.indexOf("["); start !== -1; start = cleaned.indexOf("[", start + 1)) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < cleaned.length; i++) {
+      const ch = cleaned[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === "\\") {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === "[") {
+        depth += 1;
+      } else if (ch === "]") {
+        depth -= 1;
+        if (depth === 0) {
+          const slice = cleaned.slice(start, i + 1);
+          try {
+            const parsed: unknown = JSON.parse(slice);
+            if (Array.isArray(parsed)) return parsed;
+          } catch {
+            // Try the next opening bracket
+          }
+          break;
+        }
+      }
+    }
+  }
+  return null;
 }
 
 const AI_PARSER_SYSTEM_PROMPT = `你是一个专业的影视与动漫元数据解析专家。
@@ -77,11 +138,13 @@ async function parseBatchWithAi(
       ...(signal ? { abortSignal: signal } : {}),
     });
 
-    const jsonMatch = text.match(/\[[\s\S]*\]/);
-    if (jsonMatch) {
-      const parsed = JSON.parse(jsonMatch[0]) as ParsedAiResult[];
-      for (const p of parsed) {
-        if (p.id) aiParsedMap.set(p.id, p);
+    const rawArray = extractJsonArray(text);
+    if (rawArray) {
+      for (const entry of rawArray) {
+        const validated = ParsedAiResultSchema.safeParse(entry);
+        if (validated.success) {
+          aiParsedMap.set(validated.data.id, validated.data);
+        }
       }
     }
   } catch (err) {
@@ -112,13 +175,50 @@ function resolveSearchTarget(
   return { queryTitle: queryTitle || item.rawTitle || "Untitled", queryYear, queryType };
 }
 
+function normalizeMatchTitle(title: string): string {
+  return title.toLowerCase().replace(/[\s\-_:：·.。,，!！?？()（）\[\]【】]/g, "");
+}
+
+function titlesMatchExactly(candidate: MediaSearchCandidate, targetTitle: string): boolean {
+  const normTarget = normalizeMatchTitle(targetTitle);
+  if (!normTarget) return false;
+  return (
+    normalizeMatchTitle(candidate.title) === normTarget ||
+    normalizeMatchTitle(candidate.originalTitle) === normTarget
+  );
+}
+
 function pickBestCandidate(
   candidates: MediaSearchCandidate[],
-  targetYear?: number | null,
-): MediaSearchCandidate | undefined {
-  if (candidates.length === 0) return undefined;
-  if (!targetYear) return candidates[0];
-  return candidates.find((r) => r.year && Math.abs(r.year - targetYear) <= 1) || candidates[0];
+  queryType: "movie" | "tv",
+  targetYear: number | null | undefined,
+  queryTitle: string,
+): { candidate: MediaSearchCandidate; confident: boolean } | undefined {
+  const typeMatched = candidates.filter((c) => c.mediaType === queryType);
+  if (typeMatched.length === 0) return undefined;
+
+  if (targetYear) {
+    const exactYear = typeMatched.filter((r) => r.year === targetYear);
+    if (exactYear.length > 0) {
+      const exactTitle = exactYear.find((r) => titlesMatchExactly(r, queryTitle));
+      if (exactTitle) return { candidate: exactTitle, confident: true };
+      return { candidate: exactYear[0]!, confident: exactYear.length === 1 };
+    }
+    const nearYear = typeMatched.filter((r) => r.year && Math.abs(r.year - targetYear) <= 1);
+    if (nearYear.length > 0) {
+      const exactTitle = nearYear.find((r) => titlesMatchExactly(r, queryTitle));
+      if (exactTitle) return { candidate: exactTitle, confident: true };
+      return { candidate: nearYear[0]!, confident: nearYear.length === 1 };
+    }
+    // Never blindly fall back to a candidate with a mismatched year.
+    return undefined;
+  }
+
+  const exactTitleMatches = typeMatched.filter((r) => titlesMatchExactly(r, queryTitle));
+  if (exactTitleMatches.length === 1) {
+    return { candidate: exactTitleMatches[0]!, confident: true };
+  }
+  return { candidate: exactTitleMatches[0] ?? typeMatched[0]!, confident: false };
 }
 
 async function matchSingleMediaItem(
@@ -132,16 +232,17 @@ async function matchSingleMediaItem(
 
   try {
     const searchResults = await tmdbProvider.searchMedia({ query: queryTitle });
-    const top = pickBestCandidate(searchResults, queryYear);
+    const picked = pickBestCandidate(searchResults, queryType, queryYear, queryTitle);
 
-    if (!top) {
+    if (!picked) {
       return {
         id: item.id,
         success: false,
-        error: `TMDB 未搜寻到与「${queryTitle}」匹配的影视`,
+        error: `TMDB 未搜寻到与「${queryTitle}」(${queryType}${queryYear ? `, ${queryYear}` : ""}) 匹配的影视`,
       };
     }
 
+    const top = picked.candidate;
     const updated = repo.upsertMediaItem({
       ...existing,
       tmdbId: top.tmdbId,
@@ -154,8 +255,8 @@ async function matchSingleMediaItem(
       backdropPath: top.backdropPath ?? existing.backdropPath,
       rating: top.voteAverage ?? existing.rating,
       genres: existing.genres,
-      isMetadataLocked: true,
-      reviewStatus: "auto_accepted",
+      isMetadataLocked: picked.confident,
+      reviewStatus: picked.confident ? "auto_accepted" : "needs_review",
     });
 
     return {
@@ -173,6 +274,8 @@ async function matchSingleMediaItem(
   }
 }
 
+const TMDB_MATCH_CONCURRENCY = 3;
+
 export async function matchMediaItemsWithAi(options: AiMatchOptions): Promise<BatchRematchResponse> {
   const { model, repo, tmdbProvider, items, signal } = options;
   if (items.length === 0) {
@@ -188,22 +291,28 @@ export async function matchMediaItemsWithAi(options: AiMatchOptions): Promise<Ba
     const slice = items.slice(offset, offset + BATCH_SIZE);
     const aiParsedMap = await parseBatchWithAi(model, slice, signal);
 
-    for (const item of slice) {
-      const existing = repo.getMediaItem(item.id);
-      if (!existing) {
-        results.push({ id: item.id, success: false, error: "条目不存在" });
-        continue;
-      }
+    const sliceResults = await mapWithConcurrency(
+      slice,
+      TMDB_MATCH_CONCURRENCY,
+      async (item): Promise<BatchRematchItemResult> => {
+        if (signal?.aborted) {
+          return { id: item.id, success: false, error: "任务已取消" };
+        }
+        const existing = repo.getMediaItem(item.id);
+        if (!existing) {
+          return { id: item.id, success: false, error: "条目不存在" };
+        }
 
-      const matchRes = await matchSingleMediaItem(
-        item,
-        existing,
-        aiParsedMap.get(item.id),
-        repo,
-        tmdbProvider,
-      );
-      results.push(matchRes);
-    }
+        return matchSingleMediaItem(
+          item,
+          existing,
+          aiParsedMap.get(item.id),
+          repo,
+          tmdbProvider,
+        );
+      },
+    );
+    results.push(...sliceResults);
   }
 
   const succeeded = results.filter((r) => r.success).length;

@@ -4,6 +4,7 @@ import {
   cleanMediaTitle,
   episodeCodeFromFileName,
   extractReleaseTags,
+  normalizeSubtitleSuffix,
 } from "../../src/index.js";
 
 describe("episodeCodeFromFileName", () => {
@@ -50,6 +51,12 @@ describe("episodeCodeFromFileName", () => {
     ).toBe("S02E02");
   });
 
+  it("preserves multi-episode codes (S01E01-E02 / S01E01E02)", () => {
+    expect(episodeCodeFromFileName("Show.S01E01-E02.1080p.mkv")).toBe("S01E01-E02");
+    expect(episodeCodeFromFileName("Show.S01E01E02.mkv")).toBe("S01E01-E02");
+    expect(episodeCodeFromFileName("Show.S01E01-720p.mkv")).toBe("S01E01");
+  });
+
   it("does not mistake resolutions or years for episode numbers", () => {
     expect(episodeCodeFromFileName("Show.S01E05.2160p.mkv")).toBe("S01E05");
     expect(episodeCodeFromFileName("Movie.2023.2160p.mkv")).toBeNull();
@@ -61,6 +68,9 @@ describe("episodeCodeFromFileName", () => {
 describe("cleanMediaTitle", () => {
   it("strips year and {tmdb-xxx} suffixes cleanly", () => {
     expect(cleanMediaTitle("桃源暗鬼 (2025) {tmdb-253811}")).toBe("桃源暗鬼");
+    expect(cleanMediaTitle("桃源暗鬼（2025） {tmdb-253811}")).toBe("桃源暗鬼");
+    expect(cleanMediaTitle("Blade Runner 2049")).toBe("Blade Runner 2049");
+    expect(cleanMediaTitle("Blade Runner 2049 (2017) {tmdb-335984}")).toBe("Blade Runner 2049");
     expect(cleanMediaTitle("Breaking Bad (2008)")).toBe("Breaking Bad");
     expect(cleanMediaTitle("Frieren")).toBe("Frieren");
   });
@@ -78,6 +88,29 @@ describe("extractReleaseTags", () => {
     );
     expect(animeTags).toEqual(["[ReleaseGroup]", "[Sousou no Frieren]", "[1080P]", "[BDRip]"]);
   });
+
+  it("strips piracy/ad watermark tags and optionally keeps only technical/group tags", () => {
+    expect(extractReleaseTags("蝙蝠侠：黑暗骑士 (2008) [66影视www.66Ys.Co].mp4")).toEqual([]);
+    expect(extractReleaseTags("19.1080p.HD[最新电影www.dyg7.com].mp4")).toEqual([]);
+    expect(
+      extractReleaseTags("[DBD-Raws][Clevatess][01][1080P][BDRip][HEVC-10bit][FLAC].mkv", {
+        technicalOnly: true,
+      }),
+    ).toEqual(["[DBD-Raws]", "[1080P]", "[BDRip]", "[HEVC-10bit]", "[FLAC]"]);
+  });
+});
+
+describe("normalizeSubtitleSuffix", () => {
+  it("maps non-standard Chinese subtitle tags to BCP-47 standards", () => {
+    expect(normalizeSubtitleSuffix(".sc.ass")).toBe(".zh-CN.ass");
+    expect(normalizeSubtitleSuffix(".tc.ass")).toBe(".zh-TW.ass");
+    expect(normalizeSubtitleSuffix(".chs.srt")).toBe(".zh-CN.srt");
+    expect(normalizeSubtitleSuffix(".cht.srt")).toBe(".zh-TW.srt");
+    expect(normalizeSubtitleSuffix(".简繁.ass")).toBe(".zh.ass");
+    expect(normalizeSubtitleSuffix(".zh-CN.ass")).toBe(".zh-CN.ass");
+    expect(normalizeSubtitleSuffix(".en.srt")).toBe(".en.srt");
+    expect(normalizeSubtitleSuffix(".ass")).toBe(".ass");
+  });
 });
 
 describe("canonicalEpisodeFileName", () => {
@@ -91,6 +124,16 @@ describe("canonicalEpisodeFileName", () => {
     expect(name).toBe("桃源暗鬼 - S01E02.mkv");
   });
 
+  it("sanitizes illegal characters in canonical episode file names", () => {
+    const name = canonicalEpisodeFileName({
+      title: 'Re:Zero / "Life"（2016） {tmdb-65942}',
+      episodeCode: "S01E01-E02",
+      sourceName: "Re.Zero.S01E01-E02.mkv",
+      preserveMetadata: false,
+    });
+    expect(name).toBe("Re Zero Life - S01E01-E02.mkv");
+  });
+
   it("generates metadata-preserved standard naming when preserveMetadata is true", () => {
     const name = canonicalEpisodeFileName({
       title: "桃源暗鬼 (2025) {tmdb-253811}",
@@ -101,5 +144,16 @@ describe("canonicalEpisodeFileName", () => {
     expect(name).toBe(
       "桃源暗鬼 - S01E02 [ReleaseGroup] [WebRip 1080p HEVC-10bit AAC SRTx2].mkv",
     );
+  });
+
+  it("recognizes Chinese season-episode and leading bare episode releases while rejecting years/resolutions", () => {
+    expect(episodeCodeFromFileName("19.1080p.HD国语中字无水印[最新电影www.dyg7.com].mp4", 4)).toBe("S04E19");
+    expect(episodeCodeFromFileName("Season 04/19.1080p.HD国语中字无水印[最新电影www.dyg7.com].mp4", 4)).toBe("S04E19");
+    expect(episodeCodeFromFileName("诛仙动画[第四季] - 第四季19.1080p.HD国语中字无水印.mp4", 1)).toBe("S04E19");
+    expect(episodeCodeFromFileName("201.1080p.HD国语中字无水印.mkv", 1)).toBe("S01E201");
+    expect(episodeCodeFromFileName("01 - 标题.mp4", 2)).toBe("S02E01");
+    expect(episodeCodeFromFileName("2024.1080p.mp4", 1)).toBeNull();
+    expect(episodeCodeFromFileName("Blade.Runner.2049.mp4", 1)).toBeNull();
+    expect(episodeCodeFromFileName("1080p.mkv", 1)).toBeNull();
   });
 });

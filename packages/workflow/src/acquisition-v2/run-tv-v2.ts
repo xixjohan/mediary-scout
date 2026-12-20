@@ -36,6 +36,8 @@ export interface RunTvAcquisitionV2Request {
   seasons: V2BridgeSeasonIntent[];
   /** Library category parent (Movies/TV/Anime), chosen by title.type upstream. */
   categoryParentId: string;
+  /** Sibling category parent(s) checked before creating a new folder (prevents TV/Anime twins). */
+  alternateCategoryParentIds?: string[];
   resourceProvider: ResourceProvider;
   storage: StorageExecutor;
   model: LanguageModel;
@@ -102,6 +104,9 @@ export async function runTvAcquisitionV2(request: RunTvAcquisitionV2Request): Pr
       const showDirectoryId = await ensureMediaLibraryDirectory({
         executor: request.storage,
         parentId: request.categoryParentId,
+        ...(request.alternateCategoryParentIds?.length
+          ? { alternateParentIds: request.alternateCategoryParentIds }
+          : {}),
         title: request.title.title,
         year: request.title.year ?? "—",
         tmdbId: request.title.tmdbId,
@@ -182,6 +187,9 @@ export async function runTvAcquisitionV2(request: RunTvAcquisitionV2Request): Pr
       tmdbId: request.title.tmdbId,
     },
     categoryParentId: request.categoryParentId,
+    ...(request.alternateCategoryParentIds?.length
+      ? { alternateCategoryParentIds: request.alternateCategoryParentIds }
+      : {}),
     seasons: request.seasons.map((season) => ({
       seasonNumber: season.seasonNumber,
       latestAiredEpisode: season.latestAiredEpisode,

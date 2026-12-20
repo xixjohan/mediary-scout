@@ -44,6 +44,37 @@ describe("strm-runner-service", () => {
     expect(records).toHaveLength(1);
     expect(records[0]!.status).toBe("failed");
     expect(records[0]!.errorMessage).toBe("网盘未连接或凭据已失效");
+
+    // Task status must NOT stay stuck at "running" when !fileManager
+    const updatedTask = await repo.getStrmTask(task.id, "acct_1");
+    expect(updatedTask?.status).toBe("error");
+    expect(updatedTask?.lastScanStatus).toBe("failed");
+    expect(updatedTask?.lastErrorMessage).toBe("网盘未连接或凭据已失效");
+  });
+
+  it("runDueStrmTasks: 跳过 status === 'running' 的任务", async () => {
+    const runningTask = await repo.createStrmTask({
+      accountId: "acct_1",
+      name: "Already Running",
+      storageId: "cs_1",
+      remoteFolderId: "root_1",
+      remotePath: "/Media",
+      localOutputDir: "/tmp/strm",
+      scanIntervalMinutes: 60,
+      scanMode: "incremental_missing",
+      extensions: "mkv",
+      deliveryMode: "redirect",
+      isActive: true,
+    });
+    await repo.updateStrmTask({
+      id: runningTask.id,
+      accountId: "acct_1",
+      status: "running",
+      lastScanAt: new Date(Date.now() - 120 * 60 * 1000).toISOString(),
+    });
+
+    const count = await runDueStrmTasks("acct_1");
+    expect(count).toBe(0);
   });
 
   it("runDueStrmTasks: 仅执行到期任务，跳过暂停及未到期任务", async () => {

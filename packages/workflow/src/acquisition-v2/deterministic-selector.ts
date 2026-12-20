@@ -1,5 +1,9 @@
 import { arbitrateReleasePack } from "../execution/pack-episode-arbitrator.js";
-import { canonicalEpisodeFileName, episodeCodeFromFileName } from "../domain/episode-code.js";
+import {
+  canonicalEpisodeFileName,
+  episodeCodeFromFileName,
+  parseEpisodeCode,
+} from "../domain/episode-code.js";
 import type { ResourceSnapshotV2 } from "./fake-provider.js";
 import type { TaskSandbox } from "./sandbox.js";
 
@@ -123,17 +127,84 @@ export function pickBestCandidate<T extends CandidateLike>(
     }
   }
 
-  return highestScore > 0 ? bestCandidate : candidates[0] ?? null;
+  return highestScore > 0 ? bestCandidate : null;
 }
 
-async function handleMovieMedia(sandbox: TaskSandbox): Promise<void> {
-  try {
-    await sandbox.flattenMovie?.();
-  } catch {
-    // 已经在顶层目录时略过
+const VIDEO_EXT_RE = /\.(mkv|mp4|avi|ts|mov)$/i;
+const SUBTITLE_EXT_RE = /\.(ass|ssa|srt|sub|sup|vtt)$/i;
+
+function isVideoFile(file: { path: string; isVideo?: boolean }): boolean {
+  return file.isVideo === true || VIDEO_EXT_RE.test(file.path);
+}
+
+function isSubtitleFile(file: { path: string; isSubtitle?: boolean }): boolean {
+  return file.isSubtitle === true || SUBTITLE_EXT_RE.test(file.path);
+}
+
+function fileStemOf(filePath: string): string {
+  const base = basenameOf(filePath);
+  const dot = base.lastIndexOf(".");
+  return (dot > 0 ? base.slice(0, dot) : base).toLowerCase();
+}
+
+type TransferResultShape = {
+  systemicBlock?: { reason?: string };
+  attempt?: { status?: string; providerMessage?: string; materializedFileIds?: ReadonlyArray<unknown> };
+  staging?: ReadonlyArray<unknown>;
+};
+
+function extractFailedAttemptReason(res: TransferResultShape): string | null {
+  const attempt = res.attempt;
+  if (!attempt || attempt.status !== "failed") return null;
+  const stagingCount = res.staging?.length ?? 0;
+  const materializedCount = attempt.materializedFileIds?.length ?? 0;
+  if (stagingCount > 0 || materializedCount > 0) return null;
+  return attempt.providerMessage?.trim() || "转存失败且暂存目录无文件落盘";
+}
+
+function transferResultFailedWithNoFiles(transferResult: unknown): string | null {
+  if (!transferResult || typeof transferResult !== "object") return null;
+  const res = transferResult as TransferResultShape;
+  if (res.systemicBlock) {
+    return res.systemicBlock.reason?.trim() || "网盘账号存在系统性限制，转存失败";
   }
+  return extractFailedAttemptReason(res);
+}
+
+async function handleMovieMedia(
+  sandbox: TaskSandbox,
+): Promise<{ success: boolean; reason?: string }> {
+  let flattenResult: { movie?: ReadonlyArray<{ path: string; isVideo?: boolean }> } | undefined;
+  if (typeof sandbox.flattenMovie === "function") {
+    try {
+      flattenResult = await sandbox.flattenMovie();
+    } catch (err) {
+      return {
+        success: false,
+        reason: err instanceof Error ? err.message : "电影目录整理失败",
+      };
+    }
+  }
+
+  let movieFiles: ReadonlyArray<{ path: string; isVideo?: boolean }> | undefined =
+    flattenResult && Array.isArray(flattenResult.movie) ? flattenResult.movie : undefined;
+  if (movieFiles === undefined && typeof sandbox.inspectStaging === "function") {
+    try {
+      const staging = await sandbox.inspectStaging();
+      if (Array.isArray(staging)) {
+        movieFiles = staging;
+      }
+    } catch {
+      // inspectStaging unavailable or failed; handled below only when confirmed empty
+    }
+  }
+  if (movieFiles !== undefined && !movieFiles.some((f) => isVideoFile(f))) {
+    return { success: false, reason: "转存整理后未发现可用电影视频文件，未标记已获取" };
+  }
+
   await sandbox.markObtained({ codes: ["MOVIE"] });
   await sandbox.finish();
+  return { success: true };
 }
 
 function basenameOf(filePath: string): string {
@@ -142,22 +213,18 @@ function basenameOf(filePath: string): string {
 
 async function performEpisodeRenames(
   sandbox: TaskSandbox,
-  videoFiles: Array<{ id: string; path: string }>,
+  videoFiles: Array<{ id: string; path: string; episodeCode: string }>,
   title: string,
+  season: number,
 ): Promise<void> {
   if (typeof sandbox.renameTargetFiles !== "function") return;
   try {
     const renames: Array<{ fileId: string; newName: string }> = [];
-    for (let idx = 0; idx < videoFiles.length; idx++) {
-      const vf = videoFiles[idx];
-      if (!vf) continue;
+    for (const vf of videoFiles) {
       const fileName = basenameOf(vf.path);
-      const code =
-        episodeCodeFromFileName(fileName, 1) ??
-        `S01E${String(idx + 1).padStart(2, "0")}`;
       const newName = canonicalEpisodeFileName({
         title,
-        episodeCode: code,
+        episodeCode: vf.episodeCode,
         sourceName: fileName,
         preserveMetadata: true,
       });
@@ -166,7 +233,7 @@ async function performEpisodeRenames(
       }
     }
     if (renames.length > 0) {
-      await sandbox.renameTargetFiles({ renames, season: 1 });
+      await sandbox.renameTargetFiles({ renames, season });
     }
   } catch (err) {
     // 重命名异常安全略过，绝不阻断主流程
@@ -174,42 +241,138 @@ async function performEpisodeRenames(
   }
 }
 
+interface ParsedEpisodeVideo {
+  id: string;
+  path: string;
+  episodeCode: string;
+  season: number;
+}
+
+type SeasonGroup = {
+  videos: Array<{ id: string; path: string; episodeCode: string }>;
+  fileIds: string[];
+};
+
+function collectParsedVideos(
+  staging: ReadonlyArray<{ id: string; path: string; isVideo?: boolean }>,
+  targetSeason: number,
+): ParsedEpisodeVideo[] {
+  const parsedVideos: ParsedEpisodeVideo[] = [];
+  for (const file of staging) {
+    if (!isVideoFile(file)) continue;
+    const code = episodeCodeFromFileName(basenameOf(file.path), targetSeason);
+    if (!code) continue; // 不再按数组下标伪造 S01E01/S01E02
+    const season = parseEpisodeCode(code)?.seasonNumber ?? targetSeason;
+    parsedVideos.push({ id: file.id, path: file.path, episodeCode: code, season });
+  }
+  return parsedVideos;
+}
+
+function groupVideosBySeason(parsedVideos: readonly ParsedEpisodeVideo[]): {
+  seasonGroups: Map<number, SeasonGroup>;
+  codeToSeason: Map<string, number>;
+  stemToSeason: Map<string, number>;
+} {
+  const seasonGroups = new Map<number, SeasonGroup>();
+  const codeToSeason = new Map<string, number>();
+  const stemToSeason = new Map<string, number>();
+
+  for (const pv of parsedVideos) {
+    const group = seasonGroups.get(pv.season) ?? { videos: [], fileIds: [] };
+    group.videos.push({ id: pv.id, path: pv.path, episodeCode: pv.episodeCode });
+    group.fileIds.push(pv.id);
+    seasonGroups.set(pv.season, group);
+    codeToSeason.set(pv.episodeCode, pv.season);
+    stemToSeason.set(fileStemOf(pv.path), pv.season);
+  }
+  return { seasonGroups, codeToSeason, stemToSeason };
+}
+
+function matchSubtitleSeason(
+  filePath: string,
+  codeToSeason: Map<string, number>,
+  stemToSeason: Map<string, number>,
+  onlySeason: number | undefined,
+  targetSeason: number,
+): number | undefined {
+  const subCode = episodeCodeFromFileName(basenameOf(filePath), onlySeason ?? targetSeason);
+  const byCode = subCode ? codeToSeason.get(subCode) : undefined;
+  if (byCode !== undefined) return byCode;
+
+  const subStem = fileStemOf(filePath);
+  for (const [stem, s] of stemToSeason) {
+    if (subStem === stem || subStem.startsWith(`${stem}.`)) {
+      return s;
+    }
+  }
+  return onlySeason;
+}
+
+function attachMatchingSubtitles(
+  staging: ReadonlyArray<{ id: string; path: string; isSubtitle?: boolean }>,
+  seasonGroups: Map<number, SeasonGroup>,
+  codeToSeason: Map<string, number>,
+  stemToSeason: Map<string, number>,
+  targetSeason: number,
+): void {
+  // 保留并随对应视频一起迁入季目录的有效字幕文件（不再在移动前丢弃）
+  const onlySeason = seasonGroups.size === 1 ? [...seasonGroups.keys()][0] : undefined;
+  for (const file of staging) {
+    if (!isSubtitleFile(file)) continue;
+    const matchedSeason = matchSubtitleSeason(
+      file.path,
+      codeToSeason,
+      stemToSeason,
+      onlySeason,
+      targetSeason,
+    );
+    if (matchedSeason !== undefined) {
+      seasonGroups.get(matchedSeason)?.fileIds.push(file.id);
+    }
+  }
+}
+
 async function organizeMediaAfterTransfer(
   sandbox: TaskSandbox,
   isMovie: boolean,
   preferredTitle?: string,
-): Promise<void> {
+  targetSeason = 1,
+): Promise<{ success: boolean; reason?: string }> {
   if (isMovie) {
-    await handleMovieMedia(sandbox);
-    return;
+    return handleMovieMedia(sandbox);
   }
 
   const staging = await sandbox.inspectStaging();
-  const videoFiles = staging.filter((f) => f.path.match(/\.(mkv|mp4|avi|ts|mov)$/i));
-  if (videoFiles.length > 0) {
-    await sandbox.moveToSeason({
-      moves: [{ season: 1, fileIds: videoFiles.map((f) => f.id) }],
-    });
-
-    const title = sandbox.getPrimaryTitle?.() || preferredTitle || "Video";
-    await performEpisodeRenames(sandbox, videoFiles, title);
-
-    await sandbox.markObtained({
-      codes: videoFiles.map((vf, idx) => {
-        const fileName = basenameOf(vf.path);
-        return (
-          episodeCodeFromFileName(fileName, 1) ??
-          `S01E${String(idx + 1).padStart(2, "0")}`
-        );
-      }),
-    });
+  const parsedVideos = collectParsedVideos(staging, targetSeason);
+  if (parsedVideos.length === 0) {
+    return { success: false, reason: "未能从转存视频文件名解析出有效剧集编号" };
   }
+
+  const { seasonGroups, codeToSeason, stemToSeason } = groupVideosBySeason(parsedVideos);
+  attachMatchingSubtitles(staging, seasonGroups, codeToSeason, stemToSeason, targetSeason);
+
+  const moves = [...seasonGroups.entries()].map(([season, group]) => ({
+    season,
+    fileIds: group.fileIds,
+  }));
+  await sandbox.moveToSeason({ moves });
+
+  const title = sandbox.getPrimaryTitle?.() || preferredTitle || "Video";
+  for (const [season, group] of seasonGroups) {
+    await performEpisodeRenames(sandbox, group.videos, title, season);
+  }
+
+  await sandbox.markObtained({
+    codes: parsedVideos.map((pv) => pv.episodeCode),
+  });
+
   try {
     await sandbox.discardStaging?.();
   } catch {
     // 暂存清空保护略过
   }
   await sandbox.finish();
+  return { success: true };
 }
 
 async function resolveSnapshots(sandbox: TaskSandbox, keyword?: string): Promise<readonly ResourceSnapshotV2[]> {
@@ -234,6 +397,7 @@ export async function executeDeterministicFallback(
     movie: boolean;
     qualityPreference?: string;
     keyword?: string;
+    season?: number;
     packContext?: PackArbitrationContext;
   },
 ): Promise<{ success: boolean; candidateTitle?: string; reason?: string }> {
@@ -264,8 +428,24 @@ export async function executeDeterministicFallback(
       return { success: false, reason: "候选元数据关联缺失" };
     }
 
-    await sandbox.transferCandidate({ snapshotId: matched.snapshot.id, candidateId: best.id });
-    await organizeMediaAfterTransfer(sandbox, options.movie, options.keyword);
+    const transferResult = await sandbox.transferCandidate({
+      snapshotId: matched.snapshot.id,
+      candidateId: best.id,
+    });
+    const transferError = transferResultFailedWithNoFiles(transferResult);
+    if (transferError) {
+      return { success: false, reason: transferError };
+    }
+
+    const organized = await organizeMediaAfterTransfer(
+      sandbox,
+      options.movie,
+      options.keyword,
+      options.season ?? 1,
+    );
+    if (!organized.success) {
+      return { success: false, reason: organized.reason ?? "转存后整理失败" };
+    }
 
     return { success: true, candidateTitle: best.title };
   } catch (err) {

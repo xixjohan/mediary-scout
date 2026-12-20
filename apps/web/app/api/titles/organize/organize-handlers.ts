@@ -9,8 +9,11 @@ import {
   StorageArchiveAdapter,
   ensureMediaLibraryDirectory,
   adoptExistingTvSeason,
-  adoptExistingMovie,
+  applySeasonFileRenames,
+  cleanupExtraDirectories,
   episodeCodeFromFileName,
+  planMovieDirectoryMaintenance,
+  planTvDirectoryMaintenance,
   type OrganizePlan,
   type TrackedSeasonState,
   type ExistingEpisodeItem,
@@ -20,6 +23,21 @@ import { getWorkflowRepository } from "../../../../lib/workflow-runtime";
 import { seriesTargetFor } from "../../../../lib/series-target";
 import { buildCleanupSuffix, dedupeAndCleanupShow, scanUnrecognizedSummary } from "./organize-cleanup";
 import { buildTvOrganizeResponse } from "./organize-tv-response";
+import {
+  adoptOrganizedMovieIfPresent,
+  findTvStagingDirectories,
+  memoizeListChildDirectories,
+  persistReconciledMovieDirectory,
+  resolveCanonicalMovieDirectory,
+  resolveCanonicalTvDirectory,
+} from "./organize-directory-helpers";
+
+export {
+  findTvStagingDirectories,
+  persistReconciledMovieDirectory,
+  resolveCanonicalMovieDirectory,
+  resolveCanonicalTvDirectory,
+};
 
 export const NO_STORE = { "Cache-Control": "no-store" } as const;
 
@@ -46,128 +64,6 @@ export function reviewPayload(plan: Extract<OrganizePlan, { kind: "manual_review
       })),
     },
   };
-}
-
-export async function resolveCanonicalMovieDirectory(
-  storage: any,
-  moviesParentDirectoryId: string | undefined,
-  title: TrackedSeasonState["title"],
-  fallbackDirId: string,
-): Promise<string> {
-  if (!moviesParentDirectoryId) return fallbackDirId;
-  try {
-    const canonicalDirId = await ensureMediaLibraryDirectory({
-      executor: storage,
-      parentId: moviesParentDirectoryId,
-      title: title.title,
-      year: title.year ?? "—",
-      tmdbId: title.tmdbId,
-    });
-    return canonicalDirId || fallbackDirId;
-  } catch {
-    return fallbackDirId;
-  }
-}
-
-export async function persistReconciledMovieDirectory(input: {
-  accountId: string;
-  connectedStorageId?: string | null | undefined;
-  title: TrackedSeasonState["title"];
-  season: TrackedSeasonState["season"];
-  targetMovieDirectoryId: string;
-}): Promise<void> {
-  try {
-    const repo = getWorkflowRepository();
-    await repo.saveWorkflowRunSnapshot({
-      accountId: input.accountId,
-      connectedStorageId: input.connectedStorageId ?? null,
-      title: input.title as any,
-      season: {
-        ...input.season,
-        storageDirectoryId: input.targetMovieDirectoryId,
-      },
-      workflowRun: {
-        id: crypto.randomUUID(),
-        kind: "title_organize",
-        status: "succeeded",
-        trackedSeasonId: input.season.id,
-        startedAt: new Date().toISOString(),
-        finishedAt: new Date().toISOString(),
-        auditEvents: [
-          {
-            type: "movie_directory_reconciled",
-            message: `自愈校准电影主目录: ${input.targetMovieDirectoryId}`,
-          },
-        ],
-      },
-      episodes: [],
-      resourceSnapshots: [],
-      decisions: [],
-      transferAttempts: [],
-      notifications: [],
-      keepCurrentEpisodes: true,
-    });
-  } catch (e) {
-    console.warn("[organize] Failed to persist reconciled movie directory:", e);
-  }
-}
-
-export async function resolveCanonicalTvDirectory(
-  storage: any,
-  tvParentDirectoryId: string | undefined,
-  title: TrackedSeasonState["title"],
-  fallbackDirId: string,
-): Promise<string> {
-  if (!tvParentDirectoryId) return fallbackDirId;
-  try {
-    const canonicalDirId = await ensureMediaLibraryDirectory({
-      executor: storage,
-      parentId: tvParentDirectoryId,
-      title: title.title,
-      year: title.year ?? "—",
-      tmdbId: title.tmdbId,
-    });
-    return canonicalDirId || fallbackDirId;
-  } catch {
-    return fallbackDirId;
-  }
-}
-
-export async function findTvStagingDirectories(
-  storage: any,
-  showDirectoryId: string,
-  sourceDirectoryId: string,
-): Promise<Array<{ id: string; name: string }>> {
-  const stagingDirs: Array<{ id: string; name: string }> = [];
-
-  if (sourceDirectoryId !== showDirectoryId) {
-    try {
-      const parentListing = await storage.listChildDirectories(showDirectoryId);
-      const isStaging = parentListing.some(
-        (d: { id: string; name: string }) =>
-          d.id === sourceDirectoryId && d.name.toLowerCase().startsWith("staging-"),
-      );
-      if (isStaging) {
-        stagingDirs.push({ id: sourceDirectoryId, name: "staging" });
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  try {
-    const childDirs = await storage.listChildDirectories(showDirectoryId);
-    console.log("[findTvStagingDirectories] showDirectoryId:", showDirectoryId, "childDirs:", childDirs);
-    for (const child of childDirs) {
-      if (child.name.toLowerCase().startsWith("staging-") && !stagingDirs.some((s) => s.id === child.id)) {
-        stagingDirs.push({ id: child.id, name: child.name });
-      }
-    }
-  } catch (err) {
-    console.warn("[organize] listChildDirectories failed:", err);
-  }
-
-  return stagingDirs;
 }
 
 function collectSeasonExistingEpisodes(
@@ -274,7 +170,10 @@ export async function reconcileTvSeasonDirectories(input: {
   let totalReconciledEpisodes = 0;
   try {
     const repo = getWorkflowRepository();
-    const states = await repo.listTrackedSeasonStates(input.accountId);
+    const states = await repo.listTrackedSeasonStates({
+      accountId: input.accountId,
+      connectedStorageId: input.connectedStorageId ?? null,
+    });
     let showChildren: Array<{ id: string; name: string }> = [];
     try {
       showChildren = await input.storage.listChildDirectories(input.showDirectoryId);
@@ -400,6 +299,7 @@ export async function handleMovieOrganize(input: {
   moviesParentDirectoryId?: string | undefined;
   season?: TrackedSeasonState["season"] | undefined;
   accountId: string;
+  dryRun?: boolean | undefined;
 }): Promise<NextResponse> {
   const targetMovieDirectoryId = await resolveCanonicalMovieDirectory(
     input.storage,
@@ -407,6 +307,19 @@ export async function handleMovieOrganize(input: {
     input.title,
     input.sourceDirectoryId,
   );
+
+  if (input.dryRun) {
+    const plan = await planMovieDirectoryMaintenance({
+      storage: input.storage,
+      movieDirectoryId: targetMovieDirectoryId,
+      title: input.title.title,
+      year: input.title.year,
+    });
+    const copy = plan.hasActions
+      ? `预览完成：待重命名 ${plan.renames.length} 个、待归档 ${plan.archives.length} 个、待清理空/垃圾目录 ${plan.cleanups.length} 个。`
+      : "当前电影目录已整齐，无需额外操作。";
+    return NextResponse.json({ status: "preview", copy, plan }, { status: 200, headers: NO_STORE });
+  }
 
   const archiveAdapter = new StorageArchiveAdapter({
     storage: input.storage,
@@ -446,45 +359,58 @@ export async function handleMovieOrganize(input: {
     });
   }
 
-  if (result.primaryMovie) {
-    try {
-      const repo = getWorkflowRepository();
-      await adoptExistingMovie({
-        title: input.title as any,
-        repository: repo,
-        accountId: input.accountId,
-        connectedStorageId: input.connectedStorageId ?? null,
-        directoryId: targetMovieDirectoryId,
-        videoFiles: [
+  const effectiveMovieFileName = result.primaryMovie
+    ? (result.renamedTo ?? result.primaryMovie.name)
+    : undefined;
+
+  await adoptOrganizedMovieIfPresent({
+    title: input.title,
+    accountId: input.accountId,
+    connectedStorageId: input.connectedStorageId,
+    directoryId: targetMovieDirectoryId,
+    primaryMovie: result.primaryMovie,
+    effectiveMovieFileName,
+  });
+
+  const moves =
+    result.primaryMovie && effectiveMovieFileName
+      ? [
           {
-            id: result.primaryMovie.id,
-            name: result.primaryMovie.name,
-            ...(result.primaryMovie.sizeBytes !== undefined ? { sizeBytes: result.primaryMovie.sizeBytes } : {}),
+            fileId: result.primaryMovie.id,
+            fileName: effectiveMovieFileName,
+            ...(result.renamedTo
+              ? { fromFileName: result.primaryMovie.name, toFileName: result.renamedTo }
+              : {}),
+            episodeCode: "MOVIE",
+            seasonNumber: 1,
           },
-        ],
-      });
-    } catch (e) {
-      console.warn("[organize] Failed to adopt organized movie:", e);
-    }
-  }
+        ]
+      : [];
 
   return NextResponse.json(
     {
       status: "organized",
-      copy: `电影已整理就绪（最优正片：${result.primaryMovie?.name ?? "已放置"}），已自动归档 ${result.archivedCount} 个多余版本。`,
-      moves: result.primaryMovie
-        ? [
-            {
-              fileId: result.primaryMovie.id,
-              fileName: result.primaryMovie.name,
-              episodeCode: "MOVIE",
-              seasonNumber: 1,
-            },
-          ]
-        : [],
+      copy: `电影已整理就绪（最优正片：${effectiveMovieFileName ?? "已放置"}），已自动归档 ${result.archivedCount} 个多余版本。`,
+      moves,
     },
     { status: 200, headers: NO_STORE },
   );
+}
+
+function formatTvPreviewCopy(plan: Awaited<ReturnType<typeof planTvDirectoryMaintenance>>): string {
+  const parts: string[] = [];
+  if (plan.cleanups.length > 0) parts.push(`待清理多余目录 ${plan.cleanups.length} 个`);
+  if (plan.stagingWithVideos.length > 0) parts.push(`待整理 staging 目录 ${plan.stagingWithVideos.length} 个`);
+  if (plan.renames.length > 0) parts.push(`待规范重命名 ${plan.renames.length} 个文件`);
+  if (plan.archives.length > 0) parts.push(`待归档重复版本 ${plan.archives.length} 个`);
+  if (plan.categoryMismatch) {
+    parts.push(
+      plan.categoryMismatch.duplicateCount > 1
+        ? `检测到 TV/Anime 双目录重复`
+        : `当前位于 ${plan.categoryMismatch.currentCategory}/（期望 ${plan.categoryMismatch.expectedCategory}/）`,
+    );
+  }
+  return parts.length > 0 ? `预览完成：${parts.join("、")}。` : "当前目录已整齐，无需额外操作。";
 }
 
 export async function handleTvOrganize(input: {
@@ -493,15 +419,18 @@ export async function handleTvOrganize(input: {
   sourceDirectoryId: string;
   connectedStorageId?: string | null;
   tvParentDirectoryId?: string | undefined;
+  siblingCategoryParentId?: string | undefined;
   season?: TrackedSeasonState["season"] | undefined;
   accountId: string;
   currentSeasonNumber?: number | undefined;
+  dryRun?: boolean | undefined;
 }): Promise<NextResponse> {
+  const storage = memoizeListChildDirectories(input.storage);
   let showDirectoryId = input.sourceDirectoryId;
 
   let childDirsOfSource: Array<{ id: string; name: string }> = [];
   try {
-    childDirsOfSource = await input.storage.listChildDirectories(input.sourceDirectoryId);
+    childDirsOfSource = await storage.listChildDirectories(input.sourceDirectoryId);
   } catch (err) {
     console.warn("[organize] listChildDirectories for source failed:", err);
   }
@@ -511,25 +440,41 @@ export async function handleTvOrganize(input: {
   );
 
   if (!hasStagingOrSeason) {
-    const canonicalShowDirId = await resolveCanonicalTvDirectory(
-      input.storage,
+    showDirectoryId = await resolveCanonicalTvDirectory(
+      storage,
       input.tvParentDirectoryId,
       input.title,
       input.sourceDirectoryId,
     );
-    showDirectoryId = canonicalShowDirId;
+  }
+
+  if (input.dryRun) {
+    const plan = await planTvDirectoryMaintenance({
+      storage,
+      showDirectoryId,
+      title: input.title.title,
+      type: input.title.type === "anime" ? "anime" : "tv",
+      year: input.title.year,
+      tmdbId: input.title.tmdbId,
+      expectedCategoryParentId: input.tvParentDirectoryId,
+      siblingCategoryParentId: input.siblingCategoryParentId,
+    });
+    return NextResponse.json(
+      { status: "preview", copy: formatTvPreviewCopy(plan), plan },
+      { status: 200, headers: NO_STORE },
+    );
   }
 
   const archiveAdapter = new StorageArchiveAdapter({
-    storage: input.storage,
+    storage,
     rootCid: input.tvParentDirectoryId ?? input.connectedStorageId ?? null,
   });
   const organizer = new MediaOrganizer({
-    storage: input.storage,
+    storage,
     archiveAdapter,
   });
 
-  const stagingDirs = await findTvStagingDirectories(input.storage, showDirectoryId, input.sourceDirectoryId);
+  const stagingDirs = await findTvStagingDirectories(storage, showDirectoryId, input.sourceDirectoryId);
   const allPlaced: string[] = [];
   let totalArchived = 0;
 
@@ -550,23 +495,31 @@ export async function handleTvOrganize(input: {
     }
   }
 
-  // 季目录内的重复版本统一归档 + 清理残留 staging 空壳
+  // 季目录内的重复版本统一归档 + 清理残留 staging/空包装壳目录
   const cleanupResult = await dedupeAndCleanupShow({
     organizer,
+    storage,
     title: input.title,
     showDirectoryId,
     fallbackCategoryParentId: input.tvParentDirectoryId ?? showDirectoryId,
   });
   totalArchived += cleanupResult.archived;
 
-  // 整理过程中可能新建/残留 staging 目录（如上一轮删目录失败），收尾再扫一次
-  const finalCleanup = await organizer.cleanupStagingDirectories({ showDirectoryId });
+  // 对已落盘 Season 目录执行规范化批量重命名（剔除水印/杂项标签 + .sc/.tc → .zh-CN/.zh-TW）
+  const batchRename = await applySeasonFileRenames({
+    storage,
+    showDirectoryId,
+    title: input.title.title,
+  });
+
+  // 整理过程中可能新建/残留 staging 或空包装壳目录，收尾再扫一次
+  const finalCleanup = await cleanupExtraDirectories({ storage, parentDirectoryId: showDirectoryId });
 
   // 缺扩展名的正片整理器认不出（如 `...AAC-ColorTV`），如实告知并支持一键补后缀。
-  const unrecognized = await scanUnrecognizedSummary({ storage: input.storage, showDirectoryId });
+  const unrecognized = await scanUnrecognizedSummary({ storage, showDirectoryId });
 
   const reconciled = await reconcileTvSeasonDirectories({
-    storage: input.storage,
+    storage,
     accountId: input.accountId,
     connectedStorageId: input.connectedStorageId ?? null,
     title: input.title,
@@ -577,7 +530,11 @@ export async function handleTvOrganize(input: {
   const mediaLabel = input.title.type === "anime" ? "动漫" : "剧集";
 
   const cleanupSuffix =
-    buildCleanupSuffix(cleanupResult.archived, cleanupResult.removed + finalCleanup.removed.length) + unrecognized.suffix;
+    buildCleanupSuffix(
+      cleanupResult.archived,
+      cleanupResult.removed + finalCleanup.removed.length,
+      batchRename.renamed.length,
+    ) + unrecognized.suffix;
 
   return buildTvOrganizeResponse({
     mediaLabel,
@@ -587,6 +544,7 @@ export async function handleTvOrganize(input: {
     placedEpisodes: allPlaced,
     totalArchived,
     reconciled,
+    currentSeasonNumber: input.currentSeasonNumber,
   });
 }
 

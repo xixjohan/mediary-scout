@@ -31,7 +31,12 @@ describe("strm-scanner", () => {
     flattenDirectory: async () => ({ moved: [], removed: [] }),
     deleteFiles: async () => ({ deleted: [] }),
     removeDirectory: async () => ({ removed: true }),
-    listTree: async () => [],
+    listTree: async () =>
+      files.map((f) => ({
+        providerFileId: f.providerFileId,
+        path: f.relativePath ?? f.name,
+        sizeBytes: f.sizeBytes,
+      })),
     listSubdirectories: async () => [],
     listChildDirectories: async () => [],
     createDirectory: async () => "dir_1",
@@ -117,5 +122,107 @@ describe("strm-scanner", () => {
     expect(result.removedCount).toBe(1);
     expect(fs.existsSync(path.join(outDir, "OldDeletedMovie.strm"))).toBe(false); // Deleted
     expect(fs.existsSync(path.join(outDir, "ActiveMovie.strm"))).toBe(true);
+  });
+
+  it("does NOT fall back to listVideoFiles when listTree fails (prevents wiping nested .strm)", async () => {
+    const outDir = makeTempDir();
+    const nestedDir = path.join(outDir, "Show", "Season 01");
+    fs.mkdirSync(nestedDir, { recursive: true });
+    const nestedStrm = path.join(nestedDir, "Show - S01E01.strm");
+    fs.writeFileSync(nestedStrm, "http://localhost:3000/api/strm/play/task_1/f1\n");
+
+    const storage = makeMockStorage([
+      { id: "f1", name: "Flat.mp4", sizeBytes: 50 * 1024 * 1024, storageDirectoryId: "r1", episodeCode: null, providerFileId: "f1" },
+    ]);
+    storage.listTree = async () => {
+      throw new Error("listTree network glitch");
+    };
+
+    const scanner = new StrmScanner();
+    const result = await scanner.runScan({
+      task: baseTask(path.relative(process.cwd(), outDir).replace(/\\/g, "/"), "full_sync"),
+      storage,
+      baseUrl: "http://localhost:3000",
+    });
+
+    expect(result.traversalError).toContain("listTree network glitch");
+    expect(result.removedCount).toBe(0);
+    expect(fs.existsSync(nestedStrm)).toBe(true);
+  });
+
+  it("skips redundant listVideoFiles when listTree succeeds with empty array", async () => {
+    const outDir = makeTempDir();
+    let listVideoCalls = 0;
+    const storage = makeMockStorage([]);
+    storage.listVideoFiles = async () => {
+      listVideoCalls += 1;
+      return [{ id: "f1", name: "ShouldNotUse.mp4", sizeBytes: 50 * 1024 * 1024, storageDirectoryId: "r1", episodeCode: null, providerFileId: "f1" }];
+    };
+
+    const scanner = new StrmScanner();
+    const result = await scanner.runScan({
+      task: baseTask(path.relative(process.cwd(), outDir).replace(/\\/g, "/"), "incremental_missing"),
+      storage,
+      baseUrl: "http://localhost:3000",
+    });
+
+    expect(listVideoCalls).toBe(0);
+    expect(result.scannedCount).toBe(0);
+  });
+
+  it("handles invalid excludeKeywords regex gracefully without crashing", async () => {
+    const outDir = makeTempDir();
+    const remoteFiles: VerifiedFile[] = [
+      { id: "f1", name: "Movie.mp4", sizeBytes: 50 * 1024 * 1024, storageDirectoryId: "r1", episodeCode: null, providerFileId: "f1" },
+      { id: "f2", name: "Bad[Bracket.mp4", sizeBytes: 50 * 1024 * 1024, storageDirectoryId: "r1", episodeCode: null, providerFileId: "f2" },
+    ];
+    const task = baseTask(path.relative(process.cwd(), outDir).replace(/\\/g, "/"), "incremental_missing");
+    task.excludeKeywords = "[unclosed";
+
+    const result = await new StrmScanner().runScan({
+      task,
+      storage: makeMockStorage(remoteFiles),
+      baseUrl: "http://localhost:3000",
+    });
+
+    expect(result.scannedCount).toBe(2);
+    expect(result.generatedCount).toBe(2);
+  });
+
+  it("disambiguates multi-version episodes in the same season instead of overwriting", async () => {
+    const outDir = makeTempDir();
+    const remoteFiles: VerifiedFile[] = [
+      {
+        id: "f_4k",
+        name: "Frieren.S01E01.2160p.WEB-DL.mkv",
+        sizeBytes: 4000 * 1024 * 1024,
+        storageDirectoryId: "r1",
+        episodeCode: null,
+        providerFileId: "f_4k",
+        relativePath: "Frieren (2023)/Season 01/Frieren.S01E01.2160p.WEB-DL.mkv",
+      },
+      {
+        id: "f_1080",
+        name: "Frieren.S01E01.1080p.WEB-DL.mkv",
+        sizeBytes: 1500 * 1024 * 1024,
+        storageDirectoryId: "r1",
+        episodeCode: null,
+        providerFileId: "f_1080",
+        relativePath: "Frieren (2023)/Season 01/Frieren.S01E01.1080p.WEB-DL.mkv",
+      },
+    ];
+
+    const result = await new StrmScanner().runScan({
+      task: baseTask(path.relative(process.cwd(), outDir).replace(/\\/g, "/"), "full_sync"),
+      storage: makeMockStorage(remoteFiles),
+      baseUrl: "http://localhost:3000",
+    });
+
+    expect(result.scannedCount).toBe(2);
+    expect(result.generatedCount).toBe(2);
+    const seasonFiles = fs.readdirSync(path.join(outDir, "Frieren (2023)", "Season 01")).sort();
+    expect(seasonFiles).toHaveLength(2);
+    expect(seasonFiles.some((n) => n.includes("2160p"))).toBe(true);
+    expect(seasonFiles.some((n) => n.includes("1080p"))).toBe(true);
   });
 });

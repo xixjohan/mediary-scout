@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectedStorageView } from "../../../../lib/workflow-runtime";
 import type { ResourceCandidateView } from "@media-track/workflow";
 import { RemoteFolderPickerModal } from "./remote-folder-picker-modal";
@@ -47,6 +47,17 @@ interface BackendsResponse {
   backendsByStorage?: Record<string, SearchBackendView[]>;
 }
 
+function formatSearchErrorMessage(
+  status: number,
+  data: { error?: string; retryAfterMs?: number },
+): string {
+  if (status === 429 && typeof data.retryAfterMs === "number") {
+    const waitSeconds = Math.max(1, Math.ceil(data.retryAfterMs / 1000));
+    return `${data.error ?? "检索过于频繁"}（还需等待 ${waitSeconds} 秒）`;
+  }
+  return data.error ?? "检索失败";
+}
+
 export function OwnerIngestConsole({ storages }: { storages: ConnectedStorageView[] }) {
   const [storageId, setStorageId] = useState<string>("");
   const [keyword, setKeyword] = useState<string>("");
@@ -70,6 +81,9 @@ export function OwnerIngestConsole({ storages }: { storages: ConnectedStorageVie
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submissions, setSubmissions] = useState<SubmissionState[]>([]);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pollErrorCountRef = useRef(0);
+  const prevStorageIdRef = useRef<string>("");
 
   const activeStorage = useMemo(
     () => storages.find((entry) => entry.id === storageId),
@@ -81,6 +95,21 @@ export function OwnerIngestConsole({ storages }: { storages: ConnectedStorageVie
       setStorageId(storages[0]!.id);
     }
   }, [storages, storageId]);
+
+  // 换盘时清空旧盘检索结果/选择/后端，防止把 A 盘的候选提交到 B 盘。
+  useEffect(() => {
+    if (prevStorageIdRef.current !== "" && prevStorageIdRef.current !== storageId) {
+      setCandidates([]);
+      setSearchRunId(null);
+      setSelectedIds(new Set());
+      setSelectedBackends(new Set());
+      setInspections({});
+      setSearchError(null);
+      setSubmitError(null);
+      setPage(1);
+    }
+    prevStorageIdRef.current = storageId;
+  }, [storageId]);
 
   // 可用后端按盘取（GET 端点返回 backendsByStorage）。换盘 = 换后端列表。
   useEffect(() => {
@@ -192,10 +221,6 @@ export function OwnerIngestConsole({ storages }: { storages: ConnectedStorageVie
     }
     setSearching(true);
     setSearchError(null);
-    setSelectedIds(new Set());
-    setSubmissions([]);
-    setInspections({});
-    setPage(1);
     try {
       const res = await fetch("/api/owner/ingest/search", {
         method: "POST",
@@ -214,21 +239,22 @@ export function OwnerIngestConsole({ storages }: { storages: ConnectedStorageVie
       };
       if (!res.ok || data.searchRunId === undefined) {
         // 429 带 retryAfterMs：只说「稍后再试」会让站长反复点击、每点一次都撞同一把锁。
-        const waitSeconds =
-          res.status === 429 && typeof data.retryAfterMs === "number"
-            ? Math.max(1, Math.ceil(data.retryAfterMs / 1000))
-            : null;
-        setSearchError(
-          waitSeconds === null
-            ? (data.error ?? "检索失败")
-            : `${data.error ?? "检索过于频繁"}（还需等待 ${waitSeconds} 秒）`,
-        );
-        setCandidates([]);
-        setSearchRunId(null);
+        setSearchError(formatSearchErrorMessage(res.status, data));
+        // 429 限流时保留当前已有的候选与 searchRunId，不冲掉用户正在浏览/勾选的结果。
+        if (res.status !== 429) {
+          setCandidates([]);
+          setSearchRunId(null);
+          setSelectedIds(new Set());
+          setInspections({});
+          setPage(1);
+        }
         return;
       }
       setSearchRunId(data.searchRunId);
       setCandidates(data.candidates ?? []);
+      setSelectedIds(new Set());
+      setInspections({});
+      setPage(1);
     } catch (error) {
       setSearchError(error instanceof Error ? error.message : "检索请求异常");
     } finally {
@@ -282,16 +308,40 @@ export function OwnerIngestConsole({ storages }: { storages: ConnectedStorageVie
         return;
       }
       const titleById = new Map(candidates.map((entry) => [entry.candidateId, entry.title]));
-      setSubmissions(
-        (data.submissions ?? []).map((entry) => ({
-          candidateId: entry.candidateId,
-          candidateTitle: titleById.get(entry.candidateId) ?? entry.candidateId,
-          ...(entry.workflowRunId === undefined ? {} : { workflowRunId: entry.workflowRunId }),
-          phase:
-            entry.status === "queued" ? "queued" : entry.status === "already_running" ? "already_running" : "rejected",
-          message: entry.message ?? entry.reason,
-        })),
-      );
+      const incoming: SubmissionState[] = (data.submissions ?? []).map((entry) => ({
+        candidateId: entry.candidateId,
+        candidateTitle: titleById.get(entry.candidateId) ?? entry.candidateId,
+        ...(entry.workflowRunId === undefined ? {} : { workflowRunId: entry.workflowRunId }),
+        phase:
+          entry.status === "queued" ? "queued" : entry.status === "already_running" ? "already_running" : "rejected",
+        message: entry.message ?? entry.reason,
+      }));
+      // 合并新提交与进行中的既有任务，避免新一批提交覆盖正在轮询的进度。
+      setSubmissions((prev) => {
+        const merged = [...prev];
+        for (const nextItem of incoming) {
+          const idx = merged.findIndex((existing) =>
+            nextItem.workflowRunId !== undefined && existing.workflowRunId !== undefined
+              ? existing.workflowRunId === nextItem.workflowRunId
+              : existing.candidateId === nextItem.candidateId,
+          );
+          if (idx >= 0) {
+            const current = merged[idx]!;
+            const keepActivePhase =
+              (current.phase === "queued" || current.phase === "running") &&
+              nextItem.phase === "already_running";
+            merged[idx] = {
+              ...current,
+              ...nextItem,
+              phase: keepActivePhase ? current.phase : nextItem.phase,
+              landedFileCount: current.landedFileCount,
+            };
+          } else {
+            merged.push(nextItem);
+          }
+        }
+        return merged;
+      });
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : "提交请求异常");
     } finally {
@@ -299,50 +349,82 @@ export function OwnerIngestConsole({ storages }: { storages: ConnectedStorageVie
     }
   }, [candidates, searchRunId, selectedIds, storageId, submitting, targetDir, targetPath]);
 
-  // 逐条轮询状态：数据来自 DB（workflow_runs），终态后停止。
+  const pendingRunIdsKey = useMemo(
+    () =>
+      submissions
+        .filter((entry) => entry.workflowRunId !== undefined && (entry.phase === "queued" || entry.phase === "running"))
+        .map((entry) => entry.workflowRunId!)
+        .sort()
+        .join(","),
+    [submissions],
+  );
+
+  // 逐条轮询状态：数据来自 DB（workflow_runs），终态后停止；瞬时错误按退避策略持续重试。
   useEffect(() => {
-    const pending = submissions.filter(
-      (entry) => entry.workflowRunId !== undefined && (entry.phase === "queued" || entry.phase === "running"),
-    );
-    if (pending.length === 0) return;
+    if (!pendingRunIdsKey) {
+      pollErrorCountRef.current = 0;
+      return;
+    }
     let cancelled = false;
-    const timer = setTimeout(() => {
-      void (async () => {
-        try {
-          const ids = pending.map((entry) => entry.workflowRunId!).join(",");
-          const res = await fetch(`/api/owner/ingest/status?workflowRunIds=${encodeURIComponent(ids)}`);
-          if (!res.ok) return;
-          const data = (await res.json().catch(() => ({}))) as {
-            submissions?: Array<{
-              workflowRunId: string;
-              status: string;
-              landedFileCount?: number | null;
-              error?: string | null;
-            }>;
-          };
-          if (cancelled) return;
-          setSubmissions((prev) =>
-            prev.map((entry) => {
-              const hit = data.submissions?.find((item) => item.workflowRunId === entry.workflowRunId);
-              if (!hit) return entry;
-              return {
-                ...entry,
-                phase: mapRunStatusToPhase(hit.status),
-                landedFileCount: hit.landedFileCount ?? entry.landedFileCount,
-                message: hit.error ?? entry.message,
-              };
-            }),
-          );
-        } catch {
-          // 网络抖动下一轮再试；终态由 DB 决定，不依赖这次成功。
+
+    const scheduleNext = (delayMs: number) => {
+      if (cancelled) return;
+      if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = setTimeout(() => {
+        void pollOnce();
+      }, delayMs);
+    };
+
+    const pollOnce = async () => {
+      if (cancelled) return;
+      try {
+        const res = await fetch(`/api/owner/ingest/status?workflowRunIds=${encodeURIComponent(pendingRunIdsKey)}`);
+        if (!res.ok) {
+          pollErrorCountRef.current += 1;
+          const backoff = Math.min(15000, 2000 * 2 ** Math.min(pollErrorCountRef.current, 3));
+          scheduleNext(backoff);
+          return;
         }
-      })();
-    }, 2000);
+        const data = (await res.json().catch(() => ({}))) as {
+          submissions?: Array<{
+            workflowRunId: string;
+            status: string;
+            landedFileCount?: number | null;
+            error?: string | null;
+          }>;
+        };
+        if (cancelled) return;
+        pollErrorCountRef.current = 0;
+        setSubmissions((prev) =>
+          prev.map((entry) => {
+            const hit = data.submissions?.find((item) => item.workflowRunId === entry.workflowRunId);
+            if (!hit) return entry;
+            return {
+              ...entry,
+              phase: mapRunStatusToPhase(hit.status),
+              landedFileCount: hit.landedFileCount ?? entry.landedFileCount,
+              message: hit.error ?? entry.message,
+            };
+          }),
+        );
+        scheduleNext(2000);
+      } catch {
+        // 网络抖动退避重试；终态由 DB 决定，不因一次失败永久停止轮询。
+        pollErrorCountRef.current += 1;
+        const backoff = Math.min(15000, 2000 * 2 ** Math.min(pollErrorCountRef.current, 3));
+        scheduleNext(backoff);
+      }
+    };
+
+    scheduleNext(2000);
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      if (pollTimerRef.current) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
     };
-  }, [submissions]);
+  }, [pendingRunIdsKey]);
 
   if (storages.length === 0) {
     return (
@@ -373,6 +455,14 @@ export function OwnerIngestConsole({ storages }: { storages: ConnectedStorageVie
           setStorageId(id);
           setTargetDir("");
           setTargetPath("");
+          setCandidates([]);
+          setSearchRunId(null);
+          setSelectedIds(new Set());
+          setSelectedBackends(new Set());
+          setInspections({});
+          setSearchError(null);
+          setSubmitError(null);
+          setPage(1);
         }}
         keyword={keyword}
         onKeywordChange={setKeyword}

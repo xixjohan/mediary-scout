@@ -202,4 +202,27 @@ describe("FallbackSearchProvider", () => {
     expect(onFallback).toHaveBeenCalledWith("天道", "error", expect.any(Error));
     expect(res).toEqual([fallbackCandidate]);
   });
+
+  it("HTTP 非 200 与网络失败返回 providerError，与真实 0 结果区分", async () => {
+    const httpErr = new DoubanSearchProvider({ fetchFn: vi.fn().mockResolvedValue({ ok: false, status: 503 }) as unknown as typeof fetch });
+    const r1 = await httpErr.searchMediaPage({ query: "x" });
+    expect(r1.candidates).toEqual([]);
+    expect(r1.providerError).toContain("503");
+
+    const zero = new DoubanSearchProvider({ fetchFn: vi.fn().mockResolvedValue({ ok: true, json: async () => ({ total: 0, items: [] }) }) as unknown as typeof fetch });
+    const r2 = await zero.searchMediaPage({ query: "x" });
+    expect(r2.candidates).toEqual([]);
+    expect(r2.providerError).toBeUndefined();
+  });
+
+  it("Primary 抛错且 Fallback 返回 providerError 时保留双侧错误", async () => {
+    const primary: MediaSearchProvider = { searchMedia: vi.fn().mockRejectedValue(new Error("TMDB down")) };
+    const fallback: MediaSearchProvider = {
+      searchMedia: vi.fn().mockResolvedValue([]),
+      searchMediaPage: vi.fn().mockResolvedValue({ candidates: [], page: 1, totalPages: 1, totalResults: 0, source: "douban", providerError: "Douban HTTP 502" }),
+    };
+    const res = await new FallbackSearchProvider(primary, fallback).searchMediaPage({ query: "x" });
+    expect(res.providerError).toContain("TMDB down");
+    expect(res.providerError).toContain("Douban HTTP 502");
+  });
 });

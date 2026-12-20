@@ -23,7 +23,7 @@ function readTrimmedString(value: unknown): string | undefined {
 /** Parse and validate the request body. Split out of POST for the complexity budget. */
 export function parseOrganizeRequestBody(
   value: unknown,
-): { ok: true; tmdbId: number; seasonNumber?: number; directoryId?: string; storageId?: string }
+): { ok: true; tmdbId: number; seasonNumber?: number; directoryId?: string; storageId?: string; dryRun?: boolean }
   | { ok: false; error: string } {
   if (typeof value !== "object" || value === null) return { ok: false, error: "invalid body" };
   const body = value as {
@@ -31,6 +31,7 @@ export function parseOrganizeRequestBody(
     seasonNumber?: unknown;
     directoryId?: unknown;
     storageId?: unknown;
+    dryRun?: unknown;
   };
   const tmdbId = typeof body.tmdbId === "number" ? body.tmdbId : Number.NaN;
   if (!Number.isInteger(tmdbId) || tmdbId <= 0) {
@@ -45,6 +46,7 @@ export function parseOrganizeRequestBody(
     seasonNumber?: number;
     directoryId?: string;
     storageId?: string;
+    dryRun?: boolean;
   } = { ok: true, tmdbId };
   if (directoryId !== undefined) {
     result.directoryId = directoryId;
@@ -52,12 +54,15 @@ export function parseOrganizeRequestBody(
   if (storageId !== undefined) {
     result.storageId = storageId;
   }
+  if (body.dryRun === true) {
+    result.dryRun = true;
+  }
 
   if (body.seasonNumber === undefined) return result;
 
   const seasonNumber = typeof body.seasonNumber === "number" ? body.seasonNumber : Number.NaN;
-  if (!Number.isInteger(seasonNumber) || seasonNumber <= 0) {
-    return { ok: false, error: "seasonNumber must be a positive integer" };
+  if (!Number.isInteger(seasonNumber) || seasonNumber < 0) {
+    return { ok: false, error: "seasonNumber must be a non-negative integer" };
   }
   result.seasonNumber = seasonNumber;
   return result;
@@ -145,7 +150,7 @@ async function resolveOrganizeContext(request: NextRequest) {
       errorResponse: NextResponse.json({ error: parsed.error }, { status: 400, headers: NO_STORE }),
     };
   }
-  const { tmdbId, seasonNumber, directoryId, storageId } = parsed;
+  const { tmdbId, seasonNumber, directoryId, storageId, dryRun } = parsed;
 
   // 归属校验：客户端声明的盘必须属于当前账号，否则可能越权操作他人的网盘。
   if (storageId) {
@@ -184,14 +189,14 @@ async function resolveOrganizeContext(request: NextRequest) {
     };
   }
 
-  return { accountId, target, accountContext, storage };
+  return { accountId, target, accountContext, storage, dryRun: dryRun === true };
 }
 
 export async function POST(request: NextRequest) {
   await connection();
   const ctx = await resolveOrganizeContext(request);
   if ("errorResponse" in ctx) return ctx.errorResponse;
-  const { accountId, target, accountContext, storage } = ctx;
+  const { accountId, target, accountContext, storage, dryRun } = ctx;
   const { title, season, sourceDirectoryId, connectedStorageId } = target;
 
   if (title.type === "movie") {
@@ -203,6 +208,7 @@ export async function POST(request: NextRequest) {
       moviesParentDirectoryId: accountContext?.moviesParentDirectoryId,
       season,
       accountId,
+      dryRun,
     });
   }
 
@@ -211,6 +217,10 @@ export async function POST(request: NextRequest) {
       title.type === "anime"
         ? (accountContext?.animeStorageParentDirectoryId ?? accountContext?.storageParentDirectoryId)
         : accountContext?.storageParentDirectoryId;
+    const siblingParentDir =
+      title.type === "anime"
+        ? accountContext?.storageParentDirectoryId
+        : accountContext?.animeStorageParentDirectoryId;
 
     return handleTvOrganize({
       storage,
@@ -218,9 +228,11 @@ export async function POST(request: NextRequest) {
       sourceDirectoryId,
       connectedStorageId,
       tvParentDirectoryId: tvParentDir,
+      siblingCategoryParentId: siblingParentDir,
       season,
       accountId,
       currentSeasonNumber: season?.seasonNumber,
+      dryRun,
     });
   }
 

@@ -46,6 +46,26 @@ describe("base-url-replacer", () => {
 
     const res2 = replaceBaseUrlInLine("https://media.domain.com/api/test", "https://media.domain.com");
     expect(res2.changed).toBe(false);
+
+    // Subpath baseUrl must NOT duplicate /mediary/mediary/... on repeat runs
+    const sub1 = replaceBaseUrlInLine(
+      "http://192.168.1.5:3000/api/strm/play/cs_1/f1?name=test.mp4",
+      "https://example.com/mediary",
+    );
+    expect(sub1.changed).toBe(true);
+    expect(sub1.replaced.trim()).toBe("https://example.com/mediary/api/strm/play/cs_1/f1?name=test.mp4");
+
+    const sub2 = replaceBaseUrlInLine(sub1.replaced, "https://example.com/mediary");
+    expect(sub2.changed).toBe(false);
+    expect(sub2.replaced.trim()).toBe("https://example.com/mediary/api/strm/play/cs_1/f1?name=test.mp4");
+
+    // Heals previously duplicated subpath
+    const healed = replaceBaseUrlInLine(
+      "https://example.com/mediary/mediary/api/strm/play/cs_1/f1?name=test.mp4",
+      "https://example.com/mediary",
+    );
+    expect(healed.changed).toBe(true);
+    expect(healed.replaced.trim()).toBe("https://example.com/mediary/api/strm/play/cs_1/f1?name=test.mp4");
   });
 
   it("recursively batch replaces base URL across nested .strm files", async () => {

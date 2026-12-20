@@ -1,9 +1,17 @@
-import { StrmScanner, resolveEffectiveStrmBaseUrl, type StrmScanResult } from "@media-track/workflow";
+import {
+  SingleFlight,
+  StrmScanner,
+  resolveEffectiveStrmBaseUrl,
+  resolveStrmOutputPath,
+  type StrmScanResult,
+} from "@media-track/workflow";
 import {
   getWorkflowRepository,
   getMediaServerCoordinator,
 } from "../../../composition/runtime-container";
 import { getAccountDriveFileManager } from "../../storage-drives";
+
+const strmTaskSingleFlight = new SingleFlight<StrmScanExecutionResult>();
 
 export interface StrmScanExecutionResult {
   ok: boolean;
@@ -119,70 +127,75 @@ export async function executeStrmTaskScan(
     baseUrl?: string;
   },
 ): Promise<StrmScanExecutionResult> {
-  const repo = getWorkflowRepository();
-  const task = await repo.getStrmTask(taskId, accountId);
-  if (!task) {
-    return { ok: false, errorMessage: "STRM 任务不存在" };
-  }
+  const flightKey = `${accountId}:${taskId}`;
+  return strmTaskSingleFlight.do(flightKey, async () => {
+    const repo = getWorkflowRepository();
+    const task = await repo.getStrmTask(taskId, accountId);
+    if (!task) {
+      return { ok: false, errorMessage: "STRM 任务不存在" };
+    }
 
-  const triggerSource = options?.triggerSource ?? "manual";
-  const baseUrl = await resolveEffectiveStrmBaseUrl(repo, options?.baseUrl);
-  const scanner = new StrmScanner();
-  const startTime = Date.now();
-  let recordId: string | undefined;
+    const triggerSource = options?.triggerSource ?? "manual";
+    const baseUrl = await resolveEffectiveStrmBaseUrl(repo, options?.baseUrl);
+    const scanner = new StrmScanner();
+    const startTime = Date.now();
+    let recordId: string | undefined;
 
-  try {
     try {
-      const rec = await repo.createStrmExecutionRecord({
-        taskId: task.id,
-        taskName: task.name,
-        accountId,
-        triggerSource,
-        status: "running",
-        currentProgressPercent: 0,
-        currentStepMessage: "任务启动中...",
-      });
-      recordId = rec.id;
-    } catch {
-      // non-blocking
-    }
-
-    await repo.updateStrmTask({
-      id: task.id,
-      accountId,
-      status: "running",
-    });
-
-    const fileManager = await getAccountDriveFileManager(accountId, task.storageId);
-    if (!fileManager) {
-      if (recordId) {
-        await repo
-          .updateStrmExecutionRecord({
-            id: recordId,
-            status: "failed",
-            errorMessage: "网盘未连接或凭据已失效",
-            durationMs: Date.now() - startTime,
-          })
-          .catch(() => {});
+      try {
+        const rec = await repo.createStrmExecutionRecord({
+          taskId: task.id,
+          taskName: task.name,
+          accountId,
+          triggerSource,
+          status: "running",
+          currentProgressPercent: 0,
+          currentStepMessage: "任务启动中...",
+        });
+        recordId = rec.id;
+      } catch {
+        // non-blocking
       }
-      return { ok: false, errorMessage: "网盘未连接或凭据已失效" };
+
+      await repo.updateStrmTask({
+        id: task.id,
+        accountId,
+        status: "running",
+      });
+
+      const fileManager = await getAccountDriveFileManager(accountId, task.storageId);
+      if (!fileManager) {
+        const errorMsg = "网盘未连接或凭据已失效";
+        await finishScanFailure(repo, task.id, accountId, recordId, errorMsg, startTime);
+        return { ok: false, errorMessage: errorMsg, recordId };
+      }
+
+      // 在遍历远端网盘之前先校验 localOutputDir，避免配置错误时白白浪费远端扫描耗时。
+      resolveStrmOutputPath(task.localOutputDir);
+
+      const onProgress = createProgressReporter(repo, recordId);
+      const scanResult = await scanner.runScan({
+        task,
+        storage: fileManager,
+        baseUrl,
+        onProgress,
+      });
+
+      if (scanResult.traversalError) {
+        const errorMsg =
+          scanResult.cleanupSkippedReason ?? `远端目录遍历失败：${scanResult.traversalError}`;
+        await finishScanFailure(repo, task.id, accountId, recordId, errorMsg, startTime);
+        return { ok: false, scanResult, errorMessage: errorMsg, recordId };
+      }
+
+      await finishScanSuccess(repo, task.id, accountId, recordId, scanResult, startTime);
+      return { ok: true, scanResult, recordId };
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      await finishScanFailure(repo, task.id, accountId, recordId, errorMsg, startTime);
+      return { ok: false, errorMessage: errorMsg, recordId };
     }
-
-    const onProgress = createProgressReporter(repo, recordId);
-    const scanResult = await scanner.runScan({
-      task,
-      storage: fileManager,
-      baseUrl,
-      onProgress,
-    });
-
-    await finishScanSuccess(repo, task.id, accountId, recordId, scanResult, startTime);
-    return { ok: true, scanResult, recordId };
-  } catch (err) {
-    const errorMsg = err instanceof Error ? err.message : String(err);
-    await finishScanFailure(repo, task.id, accountId, recordId, errorMsg, startTime);
-    return { ok: false, errorMessage: errorMsg, recordId };
-  }
+  });
 }
 
 /**
@@ -194,10 +207,14 @@ export async function runDueStrmTasks(accountId?: string): Promise<number> {
   let count = 0;
   try {
     const tasks = await repo.listStrmTasks(targetAccountId);
-    const activeTasks = tasks.filter((t) => t.status !== "paused" && t.isActive);
+    const activeTasks = tasks.filter(
+      (t) => t.status !== "paused" && t.status !== "running" && t.isActive,
+    );
     const now = Date.now();
 
     for (const task of activeTasks) {
+      const flightKey = `${targetAccountId}:${task.id}`;
+      if (strmTaskSingleFlight.has(flightKey)) continue;
       const intervalMs = (task.scanIntervalMinutes || 360) * 60 * 1000;
       const lastScanTime = task.lastScanAt ? Date.parse(task.lastScanAt) : 0;
       if (now - lastScanTime >= intervalMs) {

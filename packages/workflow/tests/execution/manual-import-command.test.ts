@@ -127,6 +127,25 @@ describe("queueManualImport — 放行", () => {
     if (result.status !== "rejected") return;
     expect(result.reason).toBe("expired");
   });
+
+  it("TTL 校验使用注入的 now() 时钟而非原始 Date.now()", async () => {
+    const repo = new InMemoryWorkflowRepository();
+    const snap = snapshot({ createdAt: "2020-01-01T00:00:00.000Z" });
+    const withinWindow = await queueManualImport({
+      request: request({ snapshot: snap, now: () => "2020-01-01T00:10:00.000Z" }),
+      repository: repo,
+    });
+    expect(withinWindow.status).toBe("queued");
+
+    const expiredByClock = await queueManualImport({
+      request: request({ snapshot: snap, now: () => "2020-01-01T00:40:00.000Z" }),
+      repository: new InMemoryWorkflowRepository(),
+    });
+    expect(expiredByClock.status).toBe("rejected");
+    if (expiredByClock.status === "rejected") {
+      expect(expiredByClock.reason).toBe("expired");
+    }
+  });
 });
 
 describe("buildManualImportReservation — 载荷形状", () => {

@@ -13,14 +13,38 @@ describe("mediaLibraryFolderName", () => {
     );
   });
 
-  it("falls back year to em-dash when missing or zero", () => {
-    expect(mediaLibraryFolderName({ title: "X", year: null, tmdbId: 1 })).toBe("X (—) {tmdb-1}");
-    expect(mediaLibraryFolderName({ title: "X", year: 0, tmdbId: 1 })).toBe("X (—) {tmdb-1}");
-    expect(legacyMediaLibraryFolderName({ title: "X", year: undefined })).toBe("X (—)");
+  it("omits year placeholder when missing, zero, or em-dash", () => {
+    expect(mediaLibraryFolderName({ title: "X", year: null, tmdbId: 1 })).toBe("X {tmdb-1}");
+    expect(mediaLibraryFolderName({ title: "X", year: 0, tmdbId: 1 })).toBe("X {tmdb-1}");
+    expect(mediaLibraryFolderName({ title: "X", year: "—", tmdbId: 1 })).toBe("X {tmdb-1}");
+    expect(legacyMediaLibraryFolderName({ title: "X", year: undefined })).toBe("X");
+  });
+
+  it("sanitizes illegal path characters in title", () => {
+    expect(mediaLibraryFolderName({ title: 'Re:Zero / Life: "Start"?*', year: 2016, tmdbId: 65942 })).toBe(
+      "Re Zero Life Start (2016) {tmdb-65942}",
+    );
   });
 });
 
 describe("ensureMediaLibraryDirectory", () => {
+  it("reuses legacy em-dash folder when year is missing", async () => {
+    const executor = new FakeStorageExecutor();
+    const legacyId = await executor.createDirectory({
+      name: "无年份作品 (—) {tmdb-77}",
+      parentId: "tv_root",
+    });
+    const id = await ensureMediaLibraryDirectory({
+      executor,
+      parentId: "tv_root",
+      title: "无年份作品",
+      year: null,
+      tmdbId: 77,
+    });
+    expect(id).toBe(legacyId);
+    const kids = await executor.listChildDirectories("tv_root");
+    expect(kids).toHaveLength(1);
+  });
   it("creates the new-format name when parent is empty", async () => {
     const executor = new FakeStorageExecutor();
     const id = await ensureMediaLibraryDirectory({
@@ -68,5 +92,23 @@ describe("ensureMediaLibraryDirectory", () => {
       tmdbId: 99,
     });
     expect(id).toBe(preferredId);
+  });
+
+  it("reuses an existing {tmdb-N} folder under a sibling category (TV <-> Anime) instead of forking a twin", async () => {
+    const executor = new FakeStorageExecutor();
+    const existingTvId = await executor.createDirectory({
+      name: "克雷瓦提斯 (2025) {tmdb-258348}",
+      parentId: "tv_root",
+    });
+    const resolvedId = await ensureMediaLibraryDirectory({
+      executor,
+      parentId: "anime_root",
+      alternateParentIds: ["tv_root"],
+      title: "克雷瓦提斯",
+      year: 2025,
+      tmdbId: 258348,
+    });
+    expect(resolvedId).toBe(existingTvId);
+    expect(await executor.listChildDirectories("anime_root")).toHaveLength(0);
   });
 });

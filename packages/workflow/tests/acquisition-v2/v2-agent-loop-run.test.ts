@@ -830,4 +830,78 @@ describe("runAcquisitionAgent — the real AI SDK tool-loop over the sandbox", (
     expect(result.steps).toBe(2);
     expect(result.text).toMatch(/stopping/);
   });
+
+  it("content-filter recovery passes sanitized system/prompt and degrades cleanly when recovery throws", async () => {
+    const { sandbox, storage } = await setup(["S01E01"]);
+    await storage.transferCandidate({ candidateId: "full_pack", intoDirectoryId: (sandbox as any).stagingDirectoryId });
+    let calls = 0;
+    let recoverySystem = "";
+    let recoveryPrompt = "";
+    const model = new MockLanguageModelV3({
+      doGenerate: async (options) => {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            content: [{ type: "text" as const, text: "" }],
+            finishReason: { unified: "content-filter" as const, raw: "content-filter" as const },
+            usage: USAGE,
+            warnings: [],
+          };
+        }
+        recoverySystem = JSON.stringify(options.prompt.filter((m) => m.role === "system"));
+        recoveryPrompt = JSON.stringify(options.prompt.filter((m) => m.role === "user"));
+        throw new Error("recovery upstream exploded");
+      },
+    });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const result = await runAcquisitionAgent({
+        sandbox,
+        model,
+        system: "System with 澳门博彩 noise.",
+        prompt: "Acquire S01E01 澳门博彩.",
+        maxSteps: 10,
+      });
+      expect(calls).toBe(2);
+      expect(recoverySystem).toContain("系统合规与上下文说明");
+      expect(recoverySystem).not.toContain("澳门博彩");
+      expect(recoveryPrompt).not.toContain("澳门博彩");
+      expect(result.stopReason).toBe("model_error");
+      expect(result.coverage.coverageMet).toBe(false);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("content-blocked retry preserves full sanitized prompt past 300 characters", async () => {
+    const { sandbox } = await setup(["S01E01"]);
+    let calls = 0;
+    let retryPrompt = "";
+    const tailMarker = "MISSING_EPISODES_TAIL_MARKER_S02E09";
+    const longPrompt = `${"A".repeat(400)} ${tailMarker}`;
+    const model = new MockLanguageModelV3({
+      doGenerate: async (options) => {
+        calls += 1;
+        if (calls === 1) {
+          throw new Error("The content you provided or machine outputted is blocked.");
+        }
+        retryPrompt = JSON.stringify(options.prompt.filter((m) => m.role === "user"));
+        return {
+          content: [{ type: "text" as const, text: "done" }],
+          finishReason: { unified: "stop" as const, raw: "stop" as const },
+          usage: USAGE,
+          warnings: [],
+        };
+      },
+    });
+    await runAcquisitionAgent({
+      sandbox,
+      model,
+      system: "test system",
+      prompt: longPrompt,
+      maxSteps: 5,
+    });
+    expect(calls).toBe(2);
+    expect(retryPrompt).toContain(tailMarker);
+  });
 });

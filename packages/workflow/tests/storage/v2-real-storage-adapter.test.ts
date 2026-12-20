@@ -610,4 +610,22 @@ describe("RealStorageV2 — durable operation ledger (begin before submit / fini
     expect(result.status).toBe("succeeded");
     expect(executor.transfers).toHaveLength(1);
   });
+
+  it("finalizes ledger operation when executor.transfer throws (never stuck at intent)", async () => {
+    const { db, store, session } = ledger();
+    class ThrowingExecutor extends RecordingExecutor {
+      override async transfer(): Promise<TransferAttempt> {
+        throw new Error("network timeout");
+      }
+    }
+    const storage = storageWith(new ThrowingExecutor(), session("run1"));
+    await expect(
+      storage.transferCandidate({ candidateId: "cand", intoDirectoryId: "staging" }),
+    ).rejects.toThrow("network timeout");
+
+    const unresolved = store.unresolved(scope);
+    expect(unresolved).toHaveLength(1);
+    expect(unresolved[0]!.status).toBe("unknown");
+    db.close();
+  });
 });

@@ -1,12 +1,37 @@
 import { nativeFs as fs, nativePath as path } from "../domain/native-require.js";
-import type { DriveFileManager, DriveFileItem } from "../storage/drive-file-manager.js";
+import type { DriveFileManager } from "../storage/drive-file-manager.js";
 import type { StorageExecutor } from "../domain/ports.js";
 import type { PackageTreeFile, VerifiedFile } from "../domain/domain.js";
 import type { StrmTask } from "./strm-types.js";
 import { resolveStrmOutputPath } from "./output-path.js";
-import { buildPlayUrl, safeDirSegments, safeStem, writeStrmFile, removeStrmFile } from "./strm-writer.js";
+import {
+  buildPlayUrl,
+  safeDirSegments,
+  safeStem,
+  shouldRewriteSignedPlayUrl,
+  writeStrmFile,
+  removeStrmFile,
+} from "./strm-writer.js";
 import { judgeStrmContent } from "./strm-token-heal.js";
-import { cleanMediaTitle, episodeCodeFromFileName } from "../domain/episode-code.js";
+import {
+  buildExcludeRegex,
+  canonicalStrmStem,
+  disambiguateStrmStem,
+  resolveStrmRelativePath,
+  type ResolvedStrmRelativePath,
+} from "./strm-naming.js";
+
+export {
+  buildExcludeRegex,
+  canonicalStrmStem,
+  disambiguateStrmStem,
+  resolveStrmRelativePath,
+  safeDirSegments,
+  type ResolvedStrmRelativePath,
+};
+
+/** 签名剩余有效期低于该阈值时才刷新 `.strm`（默认 30 天），避免每次增量/全量扫描重写整盘。 */
+export const DEFAULT_MIN_REMAINING_TOKEN_TTL_SECONDS = 30 * 24 * 3600;
 
 export interface StrmScanResult {
   scannedCount: number;
@@ -98,23 +123,22 @@ export class StrmScanner {
     if (typeof (storage as StorageExecutor).listTree === "function") {
       try {
         const tree = await (storage as StorageExecutor).listTree({ directoryId: folderId, maxDepth });
-        if (tree && tree.length > 0) {
-          return {
-            ok: true,
-            files: tree.map((f: PackageTreeFile) => ({
-              id: f.providerFileId,
-              storageDirectoryId: folderId,
-              name: path.basename(f.path),
-              sizeBytes: f.sizeBytes,
-              episodeCode: null,
-              providerFileId: f.providerFileId,
-              relativePath: f.path,
-            })),
-          };
-        }
-      } catch {
-        // listTree 失败不再「回落成空数组」——直接降级到 listVideoFiles 一次，
-        // 两者都失败才算遍历失败（下面统一处理）。
+        return {
+          ok: true,
+          files: (tree ?? []).map((f: PackageTreeFile) => ({
+            id: f.providerFileId,
+            storageDirectoryId: folderId,
+            name: path.basename(f.path),
+            sizeBytes: f.sizeBytes,
+            episodeCode: null,
+            providerFileId: f.providerFileId,
+            relativePath: f.path,
+          })),
+        };
+      } catch (error) {
+        // listTree 失败绝不回落到 listVideoFiles——扁平列表缺少子目录层级，
+        // 拿它做孤儿清理会把所有嵌套目录里的 `.strm` 误判为孤儿并删除。
+        return { ok: false, reason: "list_failed", error: error instanceof Error ? error.message : String(error) };
       }
     }
 
@@ -141,9 +165,7 @@ export class StrmScanner {
         .filter(Boolean),
     );
     const minBytes = task.minFileSizeMb > 0 ? task.minFileSizeMb * 1024 * 1024 : 0;
-    const excludeRegex = task.excludeKeywords?.trim()
-      ? new RegExp(task.excludeKeywords.trim(), "i")
-      : null;
+    const excludeRegex = buildExcludeRegex(task.excludeKeywords);
 
     return remoteFiles.filter((f) => {
       const ext = path.extname(f.name).toLowerCase().replace(/^\./, "");
@@ -174,53 +196,47 @@ export class StrmScanner {
     return localMap;
   }
 
-  /**
-   * Derive a canonical STRM stem for a video file, normalizing episode tokens
-   * (e.g. "Title - S01E02") for optimal media server (Emby/Jellyfin/Plex) scraping.
-   */
-  private canonicalStrmStem(rfName: string, safeSegments: string[]): string {
-    const originalStem = path.parse(rfName).name;
+  private resolveUniqueRelPaths(validRemoteFiles: VerifiedFile[]): ResolvedStrmRelativePath[] {
+    const baseResolved = validRemoteFiles.map((rf) =>
+      resolveStrmRelativePath(rf.name, rf.relativePath),
+    );
+    const counts = new Map<string, number>();
+    for (const r of baseResolved) {
+      const key = r.relStrmPath.toLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
 
-    // Detect if inside a Season directory (e.g. "Season 01")
-    let seasonNumber = 1;
-    let titleSegment = "";
-    for (let i = 0; i < safeSegments.length; i++) {
-      const seg = safeSegments[i] ?? "";
-      const seasonMatch = /^Season\s+(\d+)$/i.exec(seg);
-      if (seasonMatch && seasonMatch[1]) {
-        seasonNumber = Number(seasonMatch[1]);
-        titleSegment = safeSegments[i - 1] ?? "";
-        break;
+    const used = new Set<string>();
+    return validRemoteFiles.map((rf, idx) => {
+      const base = baseResolved[idx]!;
+      const count = counts.get(base.relStrmPath.toLowerCase()) ?? 1;
+      if (count <= 1) {
+        used.add(base.relStrmPath.toLowerCase());
+        return base;
       }
-    }
 
-    const epCode = episodeCodeFromFileName(rfName, seasonNumber);
-    if (!epCode) {
-      return safeStem(originalStem);
-    }
-
-    const cleanTitle = titleSegment ? cleanMediaTitle(titleSegment) : "";
-    if (cleanTitle) {
-      return safeStem(`${cleanTitle} - ${epCode}`);
-    }
-    return safeStem(epCode);
+      let candidateStem = disambiguateStrmStem(base.stem, rf.name);
+      let candidate = resolveStrmRelativePath(rf.name, rf.relativePath, { stemOverride: candidateStem });
+      if (used.has(candidate.relStrmPath.toLowerCase())) {
+        candidateStem = safeStem(`${candidateStem} [${safeStem(rf.id)}]`);
+        candidate = resolveStrmRelativePath(rf.name, rf.relativePath, { stemOverride: candidateStem });
+      }
+      used.add(candidate.relStrmPath.toLowerCase());
+      return candidate;
+    });
   }
 
   private async syncSingleFile(
     rf: VerifiedFile,
+    resolvedPath: ResolvedStrmRelativePath,
     task: StrmTask,
     baseUrl: string,
     localStrmMap: Map<string, string>,
     result: StrmScanResult,
   ): Promise<string> {
-    const relDir = rf.relativePath ? path.dirname(rf.relativePath) : "";
-    const safeSegments = relDir && relDir !== "." ? safeDirSegments(relDir) : [];
-    const stem = this.canonicalStrmStem(rf.name, safeSegments);
-    const safeName = stem + ".strm";
-    const relStrmPath = safeSegments.length > 0
-      ? `${safeSegments.join("/")}/${safeName}`
-      : safeName;
-    const targetFullPath = path.join(task.localOutputDir, ...safeSegments, safeName);
+    const { safeSegments, strmFileName, relStrmPath } = resolvedPath;
+    const targetFullPath = path.join(task.localOutputDir, ...safeSegments, strmFileName);
+    const targetBaseAndPath = buildPlayUrl(baseUrl, task.id, rf.id, rf.name, { sign: false });
     const playUrl = buildPlayUrl(baseUrl, task.id, rf.id, rf.name, { sign: true });
 
     if (!localStrmMap.has(relStrmPath)) {
@@ -229,8 +245,24 @@ export class StrmScanner {
       result.generatedPaths.push(targetFullPath);
     } else if (task.scanMode === "incremental_update" || task.scanMode === "full_sync") {
       try {
-        const currentContent = fs.readFileSync(targetFullPath, "utf8").trim();
-        if (currentContent !== playUrl.trim()) {
+        const currentContent = fs.readFileSync(targetFullPath, "utf8");
+        const needsUrlOrTtlRewrite = shouldRewriteSignedPlayUrl(
+          currentContent,
+          targetBaseAndPath,
+          DEFAULT_MIN_REMAINING_TOKEN_TTL_SECONDS,
+        );
+        let shouldWrite = needsUrlOrTtlRewrite;
+        if (!shouldWrite) {
+          // 端点与有效期都满足时，再验一次签名以支持 secret 轮换自愈，但忽略仅 exp 秒数差异的 `different_content`。
+          const verdict = judgeStrmContent({
+            content: currentContent,
+            taskId: task.id,
+            fileId: rf.id,
+            expectedPlayUrl: playUrl,
+          });
+          shouldWrite = verdict.kind === "rewrite" && verdict.reason !== "different_content";
+        }
+        if (shouldWrite) {
           await writeStrmFile({ targetFilePath: targetFullPath, playUrl });
           result.updatedCount++;
           result.generatedPaths.push(targetFullPath);
@@ -245,25 +277,32 @@ export class StrmScanner {
        * 已有的 `.strm` 全部带着旧 token 永久 401，而这条路径永远不会重写它们——
        * 用户看到的就是「.strm 忽然播不了、重新扫描也没用」。
        *
-       * 稳态下仍然「不碰没坏的文件」（内容相同 → 零动作、零额外网盘调用）；
-       * 只有**内容本身判为失效**时才重写。判定是纯 CPU（正则 + HMAC 验签），
-       * 每个已存在文件一次 `readFileSync`。
+       * 稳态下仍然「不碰没坏的文件」（端点与 name 一致、签名有效、剩余 TTL 充足 → 零写盘）；
+       * 只有**内容本身判为失效或即将过期**时才重写。
        */
       try {
         const currentContent = fs.readFileSync(targetFullPath, "utf8");
+        const needsUrlOrTtlRewrite = shouldRewriteSignedPlayUrl(
+          currentContent,
+          targetBaseAndPath,
+          DEFAULT_MIN_REMAINING_TOKEN_TTL_SECONDS,
+        );
         const verdict = judgeStrmContent({
           content: currentContent,
           taskId: task.id,
           fileId: rf.id,
           expectedPlayUrl: playUrl,
         });
-        if (verdict.kind === "rewrite") {
+        const shouldHeal =
+          needsUrlOrTtlRewrite ||
+          (verdict.kind === "rewrite" && verdict.reason !== "different_content");
+        if (shouldHeal) {
           await writeStrmFile({ targetFilePath: targetFullPath, playUrl });
           // 计入 updatedCount 而不是 generated：文件本来就在，只是内容失效被自愈。
           result.updatedCount++;
           result.generatedPaths.push(targetFullPath);
           console.log(
-            `[strm-scanner] healed stale .strm (${verdict.reason}): ${targetFullPath}`,
+            `[strm-scanner] healed stale .strm (${verdict.kind === "rewrite" ? verdict.reason : "expiring_or_mismatch"}): ${targetFullPath}`,
           );
         }
       } catch {
@@ -276,12 +315,13 @@ export class StrmScanner {
   private async cleanOrphanFiles(
     localStrmMap: Map<string, string>,
     expectedLocalRels: Set<string>,
+    stopRootDir: string,
     result: StrmScanResult,
   ): Promise<void> {
     for (const [relPath, fullPath] of localStrmMap.entries()) {
       if (!expectedLocalRels.has(relPath)) {
         try {
-          await removeStrmFile(fullPath, true);
+          await removeStrmFile(fullPath, true, stopRootDir);
           result.removedCount++;
           result.removedPaths.push(fullPath);
         } catch {
@@ -346,11 +386,13 @@ export class StrmScanner {
   ): Promise<Set<string>> {
     const expectedLocalRels = new Set<string>();
     const totalValid = validRemoteFiles.length;
+    const resolvedPaths = this.resolveUniqueRelPaths(validRemoteFiles);
 
     for (let idx = 0; idx < totalValid; idx++) {
       const rf = validRemoteFiles[idx];
-      if (!rf) continue;
-      const relStrmPath = await this.syncSingleFile(rf, task, baseUrl, localStrmMap, result);
+      const resolvedPath = resolvedPaths[idx];
+      if (!rf || !resolvedPath) continue;
+      const relStrmPath = await this.syncSingleFile(rf, resolvedPath, task, baseUrl, localStrmMap, result);
       expectedLocalRels.add(relStrmPath);
 
       if (idx % 20 === 0 || idx === totalValid - 1) {
@@ -494,7 +536,7 @@ export class StrmScanner {
         message: notice ?? "正在清理远端已不存在的本地孤儿 STRM 文件...",
       });
       if (notice !== null) result.cleanupSkippedReason = notice;
-      await this.cleanOrphanFiles(localStrmMap, expectedLocalRels, result);
+      await this.cleanOrphanFiles(localStrmMap, expectedLocalRels, outputDir, result);
     }
 
     await onProgress?.({

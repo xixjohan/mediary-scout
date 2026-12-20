@@ -13,8 +13,13 @@ import {
   StorageArchiveAdapter,
   type ArchiveCategory,
 } from "../storage/storage-archive-adapter.js";
-import { parseEpisodeCode, canonicalEpisodeFileName } from "../domain/episode-code.js";
 import { canonicalMovieFileName } from "../domain/movie-file-name.js";
+import {
+  placePrimaryTvEpisodes,
+  type RenameFailure,
+} from "./media-organizer-tv-helpers.js";
+
+export type { RenameFailure };
 
 export interface OrganizeMovieInput {
   movieDirectoryId: string;
@@ -51,6 +56,8 @@ export interface OrganizeTvResult {
   archivedCount: number;
   archivedItems: string[];
   stagingRemoved: boolean;
+  renameConflicts?: string[] | undefined;
+  renameErrors?: RenameFailure[] | undefined;
 }
 
 export interface DedupeSeasonsInput {
@@ -221,6 +228,7 @@ export class MediaOrganizer {
       year: input.year,
       sourceName: input.primary.name,
       preserveMetadata: true,
+      technicalOnly: true,
     });
     if (!targetName || targetName === input.primary.name) return {};
 
@@ -323,67 +331,16 @@ export class MediaOrganizer {
     showDirectoryId: string,
     primary: Map<string, MediaCandidateItem>,
     titleName: string,
-  ): Promise<{ placedEpisodes: string[]; extractedByWrapper: Map<string, number> }> {
-    const showChildDirs = await this.storage.listChildDirectories(showDirectoryId);
-    const seasonDirMap = new Map<number, string>();
-    for (const dir of showChildDirs) {
-      const match = /^Season\s+(\d+)$/i.exec(dir.name);
-      if (match?.[1]) {
-        seasonDirMap.set(Number(match[1]), dir.id);
-      }
-    }
-
-    const placedEpisodes: string[] = [];
-    const extractedByWrapper = new Map<string, number>();
-
-    for (const [code, item] of primary.entries()) {
-      const parts = parseEpisodeCode(code);
-      if (!parts) continue;
-
-      let seasonDirId = seasonDirMap.get(parts.seasonNumber);
-      if (!seasonDirId) {
-        const seasonName = `Season ${String(parts.seasonNumber).padStart(2, "0")}`;
-        seasonDirId = await this.storage.createDirectory({
-          name: seasonName,
-          parentId: showDirectoryId,
-        });
-        seasonDirMap.set(parts.seasonNumber, seasonDirId);
-      }
-
-      await this.storage.moveFiles({
-        fileIds: [item.id],
-        targetDirectoryId: seasonDirId,
-      });
-
-      // 规范化重命名，同时保留高质量/发布组画质标签
-      try {
-        const canonicalName = canonicalEpisodeFileName({
-          title: titleName,
-          episodeCode: code,
-          sourceName: item.name,
-          preserveMetadata: true,
-        });
-        if (canonicalName && canonicalName !== item.name) {
-          await this.storage.renameFile({
-            directoryId: seasonDirId,
-            fileId: item.id,
-            newName: canonicalName,
-          });
-        }
-      } catch {
-        // rename failure won't block move
-      }
-
-      placedEpisodes.push(code);
-      if (item.wrapperFolderId) {
-        extractedByWrapper.set(
-          item.wrapperFolderId,
-          (extractedByWrapper.get(item.wrapperFolderId) ?? 0) + 1,
-        );
-      }
-    }
-
-    return { placedEpisodes, extractedByWrapper };
+    stagingTree: PackageTreeFile[] = [],
+  ) {
+    return placePrimaryTvEpisodes({
+      storage: this.storage,
+      showDirectoryId,
+      primary,
+      titleName,
+      stagingTree,
+      log: this.log,
+    });
   }
 
   private async archiveRedundantTvPackages(
@@ -492,9 +449,11 @@ export class MediaOrganizer {
         .filter((item) => isVideoFile(item.name));
       if (videos.length === 0) continue;
 
-      const { primary, redundant, extras } = rankTvCandidates(videos);
+      const seasonMatch = /^Season\s+(\d+)$/i.exec(dir.name.trim());
+      const seasonNumber = seasonMatch?.[1] ? Number(seasonMatch[1]) : 1;
+      const { primary, redundant } = rankTvCandidates(videos, seasonNumber);
       const keep = new Set(Array.from(primary.values()).map((item) => item.id));
-      const toArchive = [...redundant, ...extras].filter((item) => !keep.has(item.id));
+      const toArchive = redundant.filter((item) => !keep.has(item.id));
       if (toArchive.length === 0) continue;
 
       const targetArchiveFolderId = await this.archiveAdapter.getOrCreateTitleArchiveFolder(
@@ -578,11 +537,13 @@ export class MediaOrganizer {
     }
 
     const { primary, redundant } = rankTvCandidates(candidates);
-    const { placedEpisodes, extractedByWrapper } = await this.placePrimaryTvEpisodes(
-      input.showDirectoryId,
-      primary,
-      input.title,
-    );
+    const { placedEpisodes, extractedByWrapper, renameConflicts, renameErrors } =
+      await this.placePrimaryTvEpisodes(
+        input.showDirectoryId,
+        primary,
+        input.title,
+        stagingTree,
+      );
 
     const { archivedCount, archivedItems } = await this.archiveRedundantTvPackages(
       input.stagingDirectoryId,
@@ -609,6 +570,8 @@ export class MediaOrganizer {
       archivedCount,
       archivedItems,
       stagingRemoved,
+      ...(renameConflicts.length > 0 ? { renameConflicts } : {}),
+      ...(renameErrors.length > 0 ? { renameErrors } : {}),
     };
   }
 }

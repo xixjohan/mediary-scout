@@ -86,6 +86,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Initial load
   useEffect(() => {
+    if (window.location.pathname === "/login") {
+      dispatch({ type: "INIT_UNAUTHENTICATED" });
+      return;
+    }
     dispatch({ type: "INIT_START" });
     void fetchProfile();
   }, [fetchProfile]);

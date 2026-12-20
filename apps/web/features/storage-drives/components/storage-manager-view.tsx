@@ -12,6 +12,7 @@ import { StorageNavBar } from "./storage/storage-nav-bar";
 import { StorageOfflineModal } from "./storage/storage-offline-modal";
 import { ReverseScanModal } from "./storage/reverse-scan-modal";
 import { OrganizeAdoptPrompt } from "./storage/organize-adopt-prompt";
+import { OrganizePreviewPrompt } from "./storage/organize-preview-prompt";
 import { OrganizeUnrecognizedPrompt } from "./storage/organize-unrecognized-prompt";
 import { useFolderOrganize } from "./storage/use-folder-organize";
 import { VideoPreviewModal } from "./storage/video-preview-modal";
@@ -532,6 +533,13 @@ export function StorageManagerView({
         busy={organizeFlow.busy}
         onConfirm={() => void organizeFlow.confirmAdopt()}
         onCancel={organizeFlow.cancelAdopt}
+      />
+
+      <OrganizePreviewPrompt
+        prompt={organizeFlow.pendingPreview}
+        busy={organizeFlow.busy}
+        onConfirm={organizeFlow.confirmPreview}
+        onCancel={organizeFlow.cancelPreview}
       />
 
       <OrganizeUnrecognizedPrompt

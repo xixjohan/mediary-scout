@@ -54,6 +54,8 @@ export interface RunAcquisitionV2Request {
   target: AcquisitionV2Target;
   /** The scoped staging dir (under the show dir / storage parent — NEVER inside the Season dir). */
   stagingDirectoryId: string;
+  /** Optional lazy creator invoked right before the first staging write. */
+  ensureStagingDirectory?: () => Promise<string>;
   /** TV: season number -> scoped Season directory. A multi-season pack's files are
    *  distributed across these; supply one entry per season the task covers. */
   targetSeasonDirectoryIds?: Record<number, string>;
@@ -368,21 +370,16 @@ export async function runAcquisitionV2(request: RunAcquisitionV2Request): Promis
     // soft floor authorizes it). TV/anime omit it → hard floor + hard 8-budget.
     ...(request.target.kind === "movie" ? { subtitleFallback: true } : {}),
     stagingDirectoryId: request.stagingDirectoryId,
-    ...(request.targetSeasonDirectoryIds === undefined
-      ? {}
-      : { targetSeasonDirectoryIds: request.targetSeasonDirectoryIds }),
-    ...(request.targetMovieDirectoryId === undefined
-      ? {}
-      : { targetMovieDirectoryId: request.targetMovieDirectoryId }),
+    ...(request.ensureStagingDirectory ? { ensureStagingDirectory: request.ensureStagingDirectory } : {}),
+    ...(request.targetSeasonDirectoryIds === undefined ? {} : { targetSeasonDirectoryIds: request.targetSeasonDirectoryIds }),
+    ...(request.targetMovieDirectoryId === undefined ? {} : { targetMovieDirectoryId: request.targetMovieDirectoryId }),
     ...(request.policyFileValidator === undefined ? {} : { policyFileValidator: request.policyFileValidator }),
     need,
     // The agent's search keywords must reference the title — reject genre/year-only
     // fallbacks ("2026 电影") at the tool boundary so they never burn a search.
     titleTerms: [request.target.title, ...request.target.aliases],
     ...(request.searchBudget === undefined ? {} : { searchBudget: request.searchBudget }),
-    ...(request.presearchRetryDelayMs === undefined
-      ? {}
-      : { presearchRetryDelayMs: request.presearchRetryDelayMs }),
+    ...(request.presearchRetryDelayMs === undefined ? {} : { presearchRetryDelayMs: request.presearchRetryDelayMs }),
     ...(request.searchProfile === undefined ? {} : { searchProfile: request.searchProfile }),
     ...(memoryBinding ? { memory: memoryBinding } : {}),
     ...(protectExisting ? { protectExistingFiles: true } : {}),

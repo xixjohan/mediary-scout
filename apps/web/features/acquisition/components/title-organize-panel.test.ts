@@ -36,6 +36,24 @@ describe("mapOrganizeResponse — 200 organized", () => {
     if (state.kind !== "organized") return;
     expect(state.moves).toEqual([]);
   });
+
+  it("保留 before→after 改名差异字段（fromFileName / toFileName）", () => {
+    const state = mapOrganizeResponse(200, {
+      status: "organized",
+      copy: "电影已整理就绪",
+      moves: [
+        reviewFile({
+          fileName: "Movie (2024).mkv",
+          fromFileName: "Movie.2024.1080p.mkv",
+          toFileName: "Movie (2024).mkv",
+        }),
+      ],
+    });
+    expect(state.kind).toBe("organized");
+    if (state.kind !== "organized") return;
+    expect(state.moves[0]?.fromFileName).toBe("Movie.2024.1080p.mkv");
+    expect(state.moves[0]?.toFileName).toBe("Movie (2024).mkv");
+  });
 });
 
 describe("mapOrganizeResponse — 200 manual_review", () => {

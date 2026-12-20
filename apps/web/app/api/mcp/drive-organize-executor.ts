@@ -190,6 +190,47 @@ async function runTvOrganizeExecution(input: {
   };
 }
 
+function formatOrganizeErrorMessage(result: Record<string, unknown>): string {
+  if (typeof result.copy === "string" && result.copy.trim().length > 0) return result.copy;
+  if (typeof result.error === "string" && result.error.trim().length > 0) return result.error;
+  return `整理返回失败状态（status: ${String(result.status ?? "unknown")}）`;
+}
+
+async function saveOrganizeRunSnapshot(input: {
+  repo: ReturnType<typeof getWorkflowRepository>;
+  accountId: string;
+  tracked: TrackedSeasonState;
+  runId: string;
+  status: "running" | "succeeded" | "failed";
+  startedAt: string;
+  finishedAt: string | null;
+  event: { type: string; message: string; data: Record<string, unknown> };
+}): Promise<void> {
+  await Promise.resolve(
+    input.repo.saveWorkflowRunSnapshot({
+      accountId: input.accountId,
+      connectedStorageId: input.tracked.connectedStorageId ?? null,
+      title: input.tracked.title,
+      season: input.tracked.season,
+      workflowRun: {
+        id: input.runId,
+        kind: "title_organize",
+        status: input.status,
+        trackedSeasonId: input.tracked.season?.id ?? "",
+        startedAt: input.startedAt,
+        finishedAt: input.finishedAt,
+        auditEvents: [input.event],
+      },
+      episodes: [],
+      resourceSnapshots: [],
+      decisions: [],
+      transferAttempts: [],
+      notifications: [],
+      keepCurrentEpisodes: true,
+    }),
+  ).catch(() => undefined);
+}
+
 async function launchAsyncOrganizeTask(input: {
   accountId: string;
   tracked: TrackedSeasonState;
@@ -204,102 +245,67 @@ async function launchAsyncOrganizeTask(input: {
   const now = new Date().toISOString();
   const repo = getWorkflowRepository();
 
-  await Promise.resolve(
-    repo.saveWorkflowRunSnapshot({
-      accountId,
-      connectedStorageId: tracked.connectedStorageId ?? null,
-      title: tracked.title,
-      season: tracked.season,
-      workflowRun: {
-        id: runId,
-        kind: "title_organize",
-        status: "running",
-        trackedSeasonId: tracked.season?.id ?? "",
-        startedAt: now,
-        finishedAt: null,
-        auditEvents: [
-          {
-            type: "organize_started",
-            message: `开始规范化整理《${tracked.title.title}》网盘文件`,
-            data: { effectiveDirectoryId },
-          },
-        ],
-      },
-      episodes: [],
-      resourceSnapshots: [],
-      decisions: [],
-      transferAttempts: [],
-      notifications: [],
-      keepCurrentEpisodes: true,
-    }),
-  ).catch(() => undefined);
+  await saveOrganizeRunSnapshot({
+    repo,
+    accountId,
+    tracked,
+    runId,
+    status: "running",
+    startedAt: now,
+    finishedAt: null,
+    event: {
+      type: "organize_started",
+      message: `开始规范化整理《${tracked.title.title}》网盘文件`,
+      data: { effectiveDirectoryId },
+    },
+  });
 
   void (async () => {
     try {
-      const result =
+      const result = (
         tracked.title.type === "movie"
           ? await runMovieOrganizeExecution({ storage, tracked, effectiveDirectoryId, accountContext, accountId, tmdbId })
-          : await runTvOrganizeExecution({ storage, tracked, effectiveDirectoryId, accountContext, accountId, tmdbId, seasonNumber });
+          : await runTvOrganizeExecution({ storage, tracked, effectiveDirectoryId, accountContext, accountId, tmdbId, seasonNumber })
+      ) as Record<string, unknown>;
 
-      await Promise.resolve(
-        repo.saveWorkflowRunSnapshot({
-          accountId,
-          connectedStorageId: tracked.connectedStorageId ?? null,
-          title: tracked.title,
-          season: tracked.season,
-          workflowRun: {
-            id: runId,
-            kind: "title_organize",
-            status: "succeeded",
-            trackedSeasonId: tracked.season?.id ?? "",
-            startedAt: now,
-            finishedAt: new Date().toISOString(),
-            auditEvents: [
-              {
-                type: "organize_completed",
-                message: `《${tracked.title.title}》网盘规范化整理执行完成`,
-                data: result as Record<string, unknown>,
-              },
-            ],
-          },
-          episodes: [],
-          resourceSnapshots: [],
-          decisions: [],
-          transferAttempts: [],
-          notifications: [],
-          keepCurrentEpisodes: true,
-        }),
-      ).catch(() => undefined);
+      const succeeded = result.ok === true;
+      const event = succeeded
+        ? {
+            type: "organize_completed",
+            message: `《${tracked.title.title}》网盘规范化整理执行完成`,
+            data: result,
+          }
+        : {
+            type: "organize_failed",
+            message: `《${tracked.title.title}》网盘规范化整理失败: ${formatOrganizeErrorMessage(result)}`,
+            data: result,
+          };
+
+      await saveOrganizeRunSnapshot({
+        repo,
+        accountId,
+        tracked,
+        runId,
+        status: succeeded ? "succeeded" : "failed",
+        startedAt: now,
+        finishedAt: new Date().toISOString(),
+        event,
+      });
     } catch (err) {
-      await Promise.resolve(
-        repo.saveWorkflowRunSnapshot({
-          accountId,
-          connectedStorageId: tracked.connectedStorageId ?? null,
-          title: tracked.title,
-          season: tracked.season,
-          workflowRun: {
-            id: runId,
-            kind: "title_organize",
-            status: "failed",
-            trackedSeasonId: tracked.season?.id ?? "",
-            startedAt: now,
-            finishedAt: new Date().toISOString(),
-            auditEvents: [
-              {
-                type: "organize_failed",
-                message: `《${tracked.title.title}》网盘规范化整理异常: ${String(err)}`,
-                data: { error: String(err) },
-              },
-            ],
-          },
-          episodes: [],
-          resourceSnapshots: [],
-          decisions: [],
-          transferAttempts: [],
-          notifications: [],
-          keepCurrentEpisodes: true,
-        }),
-      ).catch(() => undefined);
+      await saveOrganizeRunSnapshot({
+        repo,
+        accountId,
+        tracked,
+        runId,
+        status: "failed",
+        startedAt: now,
+        finishedAt: new Date().toISOString(),
+        event: {
+          type: "organize_failed",
+          message: `《${tracked.title.title}》网盘规范化整理异常: ${String(err)}`,
+          data: { error: String(err) },
+        },
+      });
     }
   })();
 

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { escapeRegExp, mapWithConcurrency } from "@media-track/shared";
 import {
   type LibraryPathBinding,
   type LibraryMediaItem,
@@ -151,7 +153,10 @@ export class MediaLibraryScanner {
 
       const isIncremental = !options?.forceFullScan && binding.scanMode === "incremental_missing";
       const minSizeBytes = binding.minFileSizeMb * 1024 * 1024;
-      const excludePatterns = binding.excludeKeywords.map((k) => new RegExp(k, "i"));
+      const excludePatterns = binding.excludeKeywords
+        .map((k) => k.trim())
+        .filter((k) => k.length > 0)
+        .map((k) => new RegExp(escapeRegExp(k), "i"));
 
       emit("DISCOVERING_FOLDERS", "开始遍历网盘目录与文件...", 10);
 
@@ -164,6 +169,8 @@ export class MediaLibraryScanner {
         seriesDirName?: string | undefined;
       }> = [];
 
+      const DIR_LIST_CONCURRENCY = 3;
+
       while (queue.length > 0) {
         if (options?.signal?.aborted) {
           emit("ABORTED", "扫描已被用户中止", 100);
@@ -171,97 +178,142 @@ export class MediaLibraryScanner {
           return { scannedFiles: totalDiscovered, ingestedEpisodes, removedEpisodes: 0, prunedItems: 0 };
         }
 
-        const current = queue.shift()!;
-        let listing;
-        try {
-          listing = await fileManager.listDirectory(current.folderId);
-        } catch (err) {
-          if (current.depth === 0) {
-            throw new Error(
-              `STORAGE_ROOT_LIST_FAILED: 无法访问网盘根目录 (${current.folderId}): ${err instanceof Error ? err.message : String(err)}`,
-            );
+        const batch = queue.splice(0, queue.length);
+        const batchResults = await mapWithConcurrency(
+          batch,
+          DIR_LIST_CONCURRENCY,
+          async (current) => {
+            if (options?.signal?.aborted) {
+              return { current, listing: null, error: null, aborted: true };
+            }
+            try {
+              const listing = await fileManager.listDirectory(current.folderId);
+              return { current, listing, error: null, aborted: false };
+            } catch (err) {
+              return { current, listing: null, error: err, aborted: false };
+            }
+          },
+        );
+
+        for (const res of batchResults) {
+          const { current, listing, error, aborted } = res;
+          if (aborted) continue;
+          if (error !== null || !listing) {
+            if (current.depth === 0) {
+              throw new Error(
+                `STORAGE_ROOT_LIST_FAILED: 无法访问网盘根目录 (${current.folderId}): ${error instanceof Error ? error.message : String(error)}`,
+              );
+            }
+            traversalErrors++;
+            console.warn(`[MediaLibraryScanner] 读取网盘目录失败 (${current.folderId}):`, error);
+            continue;
           }
-          traversalErrors++;
-          console.warn(`[MediaLibraryScanner] 读取网盘目录失败 (${current.folderId}):`, err);
-          continue;
-        }
 
-        // 提取该目录下的字幕文件（用于同级外挂字幕关联）
-        const dirSubtitles: SubtitleTrackInfo[] = [];
-        for (const item of listing.items) {
-          if (!item.isFolder && item.type === "subtitle") {
-            const ext = inferExtension(item.name).replace(".", "") as "srt" | "ass" | "vtt";
-            dirSubtitles.push({
-              id: item.id,
-              fileId: item.id,
-              title: item.name,
-              // 由文件名推断语言：播放器据此自动选中文轨，不再恒为 und。
-              language: detectSubtitleLanguage(item.name),
-              format: ext || "srt",
-              type: "external",
-            });
-          }
-        }
-
-        // 保存/更新该目录的快照
-        const currentHash = `${listing.items.length}_${listing.items.map((i) => i.id).join("_")}`.slice(0, 64);
-        this.deps.repo.saveScanSnapshot({
-          id: `snap_${bindingId}_${current.folderId}`,
-          bindingId,
-          dirId: current.folderId,
-          dirName: current.folderName,
-          dirPath: current.relativePath,
-          fileCount: listing.items.length,
-          lastModifiedHash: currentHash,
-          checkedAt: new Date().toISOString(),
-        });
-
-        // 遍历处理子项
-        for (const item of listing.items) {
-          if (item.isFolder) {
-            // 目录入队继续下潜，最大深度 5 层
-            if (current.depth < 5) {
-              const rel = current.relativePath ? `${current.relativePath}/${item.name}` : item.name;
-              // 若为剧集/动漫库，根目录 (depth=0) 下的直接子目录即为 Series 容器！
-              // 下潜的子孙层级强制继承该 seriesDirName，作为剧名权威来源
-              const seriesDirName = isSeriesLibrary
-                ? current.seriesDirName || (current.depth === 0 ? item.name : undefined)
-                : undefined;
-
-              queue.push({
-                folderId: item.id,
-                folderName: item.name,
-                relativePath: rel,
-                parentDirName: current.folderName,
-                grandParentDirName: current.parentDirName ?? undefined,
-                depth: current.depth + 1,
-                seriesDirName,
+          // 提取该目录下的字幕文件（用于同级外挂字幕关联）
+          const dirSubtitles: SubtitleTrackInfo[] = [];
+          for (const item of listing.items) {
+            if (!item.isFolder && item.type === "subtitle") {
+              const ext = inferExtension(item.name).replace(".", "") as "srt" | "ass" | "vtt";
+              dirSubtitles.push({
+                id: item.id,
+                fileId: item.id,
+                title: item.name,
+                // 由文件名推断语言：播放器据此自动选中文轨，不再恒为 und。
+                language: detectSubtitleLanguage(item.name),
+                format: ext || "srt",
+                type: "external",
               });
             }
-          } else if (item.type === "video") {
-            totalDiscovered++;
-            // 过滤：大小过滤
-            if (item.sizeBytes < minSizeBytes) continue;
-            // 过滤：排除关键词
-            if (excludePatterns.some((regex) => regex.test(item.name))) continue;
+          }
 
-            // 寻找该视频的同名外挂字幕 (例如 Movie.1080p.mkv 与 Movie.1080p.zh-CN.ass)
-            const baseVideoName = item.name.replace(/\.[a-zA-Z0-9]+$/, "").toLowerCase();
-            const matchedSubs = dirSubtitles.filter((sub) => {
-              const subBase = sub.title.replace(/\.[a-zA-Z0-9]+$/, "").toLowerCase();
-              return subBase.startsWith(baseVideoName);
-            });
+          // 保存/更新该目录的快照（完整 SHA-256 摘要，避免截断碰撞）
+          const currentHash = createHash("sha256")
+            .update(`${listing.items.length}:${listing.items.map((i) => i.id).sort().join("|")}`)
+            .digest("hex");
+          this.deps.repo.saveScanSnapshot({
+            id: `snap_${bindingId}_${current.folderId}`,
+            bindingId,
+            dirId: current.folderId,
+            dirName: current.folderName,
+            dirPath: current.relativePath,
+            fileCount: listing.items.length,
+            lastModifiedHash: currentHash,
+            checkedAt: new Date().toISOString(),
+          });
 
-            discoveredVideoFiles.push({
-              file: item,
-              parentDirName: current.folderName,
-              grandParentDirName: current.parentDirName ?? undefined,
-              relativePath: current.relativePath ? `${current.relativePath}/${item.name}` : item.name,
-              subtitles: matchedSubs,
-              seriesDirName: current.seriesDirName,
-            });
+          // 预计算当前目录视频文件基名集合，防止同名续集字幕被前作抢占
+          const dirVideoBases = new Set(
+            listing.items
+              .filter((i) => !i.isFolder && i.type === "video")
+              .map((i) => i.name.replace(/\.[a-zA-Z0-9]+$/, "").toLowerCase()),
+          );
+
+          // 遍历处理子项
+          for (const item of listing.items) {
+            if (item.isFolder) {
+              // 目录入队继续下潜，最大深度 5 层
+              if (current.depth < 5) {
+                const rel = current.relativePath ? `${current.relativePath}/${item.name}` : item.name;
+                // 若为剧集/动漫库，根目录 (depth=0) 下的直接子目录即为 Series 容器！
+                // 下潜的子孙层级强制继承该 seriesDirName，作为剧名权威来源
+                const seriesDirName = isSeriesLibrary
+                  ? current.seriesDirName || (current.depth === 0 ? item.name : undefined)
+                  : undefined;
+
+                queue.push({
+                  folderId: item.id,
+                  folderName: item.name,
+                  relativePath: rel,
+                  parentDirName: current.folderName,
+                  grandParentDirName: current.parentDirName ?? undefined,
+                  depth: current.depth + 1,
+                  seriesDirName,
+                });
+              }
+            } else if (item.type === "video") {
+              totalDiscovered++;
+              // 过滤：大小过滤
+              if (item.sizeBytes < minSizeBytes) continue;
+              // 过滤：排除关键词
+              if (excludePatterns.some((regex) => regex.test(item.name))) continue;
+
+              // 寻找该视频的同名外挂字幕 (仅匹配完全同名或紧跟分隔符边界，避免 Movie 误抓 Movie 2.ass)
+              const baseVideoName = item.name.replace(/\.[a-zA-Z0-9]+$/, "").toLowerCase();
+              const matchedSubs = dirSubtitles.filter((sub) => {
+                const subBase = sub.title.replace(/\.[a-zA-Z0-9]+$/, "").toLowerCase();
+                if (subBase === baseVideoName) return true;
+                if (dirVideoBases.has(subBase)) return false;
+                if (
+                  subBase.startsWith(`${baseVideoName}.`) ||
+                  subBase.startsWith(`${baseVideoName}_`) ||
+                  subBase.startsWith(`${baseVideoName}-`)
+                ) {
+                  return true;
+                }
+                if (subBase.startsWith(`${baseVideoName} `)) {
+                  const suffix = subBase.slice(baseVideoName.length + 1).trim();
+                  return suffix.length > 0 && !/^(?:\d+|ii|iii|iv|v|vi|part\s*\d+)\b/i.test(suffix);
+                }
+                return false;
+              });
+
+              discoveredVideoFiles.push({
+                file: item,
+                parentDirName: current.folderName,
+                grandParentDirName: current.parentDirName ?? undefined,
+                relativePath: current.relativePath ? `${current.relativePath}/${item.name}` : item.name,
+                subtitles: matchedSubs,
+                seriesDirName: current.seriesDirName,
+              });
+            }
           }
         }
+      }
+
+      if (options?.signal?.aborted) {
+        emit("ABORTED", "扫描已被用户中止", 100);
+        this.deps.repo.updatePathBinding(bindingId, { lastScanStatus: "idle" });
+        return { scannedFiles: totalDiscovered, ingestedEpisodes, removedEpisodes: 0, prunedItems: 0 };
       }
 
       emit("PARSING_FILENAMES", `已发现 ${discoveredVideoFiles.length} 个视频文件，开始结构化识别与刮削...`, 40, undefined, {
@@ -271,6 +323,8 @@ export class MediaLibraryScanner {
 
       // 阶段：识别与入库（引入会话级内存聚类缓存，防御同片多版本并发分散创建卡片）
       const inMemoryItemsCache = new Map<string, LibraryMediaItem>();
+      // 负缓存：记录本次扫描已确认查询失败/无结果的 TMDB 标题键，避免 50 集未匹配剧重复轰炸 TMDB。
+      const failedMetadataKeys = new Set<string>();
 
       for (let i = 0; i < discoveredVideoFiles.length; i++) {
         if (options?.signal?.aborted) {
@@ -352,16 +406,21 @@ export class MediaLibraryScanner {
         }
 
         if (!mediaItem) {
-          // 查询远程元数据
+          // 查询远程元数据（命中负缓存则跳过，避免未匹配剧每集重复请求 TMDB）
           let metadata = null;
-          if (this.deps.searchMetadata) {
+          const metadataCacheKey = `${targetMediaType ?? "any"}|${normalizedIdentifiedTitle}|${targetYear ?? 0}`;
+          if (this.deps.searchMetadata && !failedMetadataKeys.has(metadataCacheKey)) {
             try {
               metadata = await this.deps.searchMetadata(
                 targetTitle,
                 targetYear,
                 targetMediaType,
               );
+              if (!metadata) {
+                failedMetadataKeys.add(metadataCacheKey);
+              }
             } catch (err) {
+              failedMetadataKeys.add(metadataCacheKey);
               console.warn(`[MediaLibraryScanner] 远程刮削元数据失败:`, err);
             }
           }
@@ -438,7 +497,8 @@ export class MediaLibraryScanner {
 
         // 3. 提取画质与版本标签 (Version Adapter) 并录入单集/版本 (Episode)
         const quality = FilenameQualityAdapter.parse(file.name, file.sizeBytes);
-        const episodeId = `ep_${season.id}_e${epNum}_${file.id.slice(-6)}`;
+        const fileIdHash = createHash("sha256").update(file.id).digest("hex").slice(0, 12);
+        const episodeId = `ep_${season.id}_e${epNum}_${fileIdHash}`;
         this.deps.repo.upsertEpisode({
           id: episodeId,
           seasonId: season.id,

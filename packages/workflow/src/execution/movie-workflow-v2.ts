@@ -15,7 +15,8 @@ import {
   type WorkflowStatus,
 } from "../domain/domain.js";
 import { buildMovieReport, buildReplacementReport, emptyRunOutcome, formatReportPushText } from "../domain/notification-report.js";
-import { classifyTransferBlock } from "../acquisition-v2/transfer-block.js";
+import { classifyTransferBlock, isSystemicTransferBlockMessage } from "../acquisition-v2/transfer-block.js";
+import { isBrandStorageAuthError } from "../storage/storage-auth-error.js";
 import { classifySearchSourceFault } from "../acquisition-v2/search-source-fault.js";
 import { classifyAgentFault } from "../acquisition-v2/agent-fault.js";
 import { searchFilterFailureReason } from "../acquisition-v2/search-filter-diagnostics.js";
@@ -33,6 +34,34 @@ import { MediaOrganizer } from "./media-organizer.js";
 
 function defaultNowIso(): string {
   return new Date().toISOString();
+}
+
+function resolveMovieQualityPreference(preference: "high" | "medium" | undefined): string {
+  return preference === "medium" ? "1080p" : "4K";
+}
+
+function isFatalPreflightError(error: unknown): boolean {
+  if (isBrandStorageAuthError(error)) return true;
+  if (error !== null && typeof error === "object") {
+    const obj = error as { statusCode?: unknown; responseStatus?: unknown; status?: unknown };
+    const code =
+      typeof obj.statusCode === "number"
+        ? obj.statusCode
+        : typeof obj.responseStatus === "number"
+          ? obj.responseStatus
+          : typeof obj.status === "number"
+            ? obj.status
+            : null;
+    if (code === 401 || code === 403 || code === 429) return true;
+  }
+  const msg =
+    error instanceof Error
+      ? `${error.name} ${error.message}`
+      : typeof error === "string"
+        ? error
+        : "";
+  if (isSystemicTransferBlockMessage(msg)) return true;
+  return /(?:429|rate[_ ]?limit|too many requests|频繁|访问过快|unauthorized|forbidden)/i.test(msg);
 }
 
 /**
@@ -151,10 +180,18 @@ export async function runMovieAcquisitionV2(
           now,
         });
       }
-    } catch {
-      // Preflight probe failed; proceed with agent acquisition
+    } catch (preflightError) {
+      if (isFatalPreflightError(preflightError)) {
+        throw preflightError;
+      }
+      console.warn(
+        `[movie-workflow-v2] preflight organize skipped for ${request.title.title}:`,
+        preflightError,
+      );
     }
   }
+
+  const resolvedQualityPreference = resolveMovieQualityPreference(request.qualityPreference);
 
   const v2 = await runAcquisitionV2({
     provider: request.resourceProvider,
@@ -166,7 +203,7 @@ export async function runMovieAcquisitionV2(
       title: request.title.title,
       aliases: request.title.aliases,
       year: request.title.year ?? 0,
-      qualityPreference: "4K",
+      qualityPreference: resolvedQualityPreference,
       tmdbId: request.title.tmdbId,
     },
     stagingDirectoryId: movieDirectoryId,
@@ -266,7 +303,7 @@ function buildResult(input: {
 }): MovieWorkflowResult {
   const season: TrackedSeason = movieAnchorSeason({
     titleId: input.request.title.id,
-    qualityPreference: "4K",
+    qualityPreference: resolveMovieQualityPreference(input.request.qualityPreference),
     storageDirectoryId: input.movieDirectoryId,
   });
   const episodes: EpisodeState[] = createEpisodeStates({
@@ -304,8 +341,10 @@ function buildResult(input: {
       trigger: "user",
       report,
     };
+    const resolvedStatus: WorkflowStatus =
+      !input.obtained && report.status === "failed" ? "failed" : input.status;
     return {
-      status: input.status,
+      status: resolvedStatus,
       title: t,
       season,
       episodes,
@@ -359,8 +398,11 @@ function buildResult(input: {
     report,
   };
 
+  const resolvedStatus: WorkflowStatus =
+    !input.obtained && report.status === "failed" ? "failed" : input.status;
+
   return {
-    status: input.status,
+    status: resolvedStatus,
     title: input.request.title,
     season,
     episodes,

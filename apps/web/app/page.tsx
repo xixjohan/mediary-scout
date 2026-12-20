@@ -186,8 +186,10 @@ async function HomeSurface({
   // on the drive you're viewing — not silently on the primary drive. Root route
   // (no storageId) posts to "/" as before.
   const basePath = workspaceBasePath(storageId);
-  const driveCount = await getRegisteredDriveCount().catch(() => 0);
-  const navVisibility = await resolveNavVisibility();
+  const [driveCount, navVisibility] = await Promise.all([
+    getRegisteredDriveCount().catch(() => 0),
+    resolveNavVisibility(),
+  ]);
 
 
   return (
@@ -403,8 +405,12 @@ async function SearchResults({
   filterParams?: { type?: string; country?: string; genre?: string; year?: string; sort?: string; page?: number; pageSize?: number } | undefined;
 }) {
   await connection();
+  const trimmedQuery = query.trim();
+  if (!trimmedQuery) {
+    return <TrendingRow activeKind={activeTrending} basePath={basePath} filterParams={filterParams} storageId={storageId} />;
+  }
   const pageSize = filterParams?.pageSize ?? 30;
-  const searchView = await getSearchView(query, storageId, filterParams?.page, pageSize);
+  const searchView = await getSearchView(trimmedQuery, storageId, filterParams?.page, pageSize);
   if (searchView.state === "empty") {
     return <TrendingRow activeKind={activeTrending} basePath={basePath} filterParams={filterParams} storageId={storageId} />;
   }
@@ -432,7 +438,11 @@ async function SearchResults({
       <section className="search-results" aria-label="搜索结果">
         {searchView.source === "douban" ? (
           <div className="douban-fallback-notice" role="status">
-            <span>💡 TMDB 暂未收录该关键词，已为您自动触发「豆瓣搜索兜底」展示相关条目。</span>
+            <span>
+              {filteredCandidates.length > 0
+                ? "💡 TMDB 暂未收录该关键词，已为您自动触发「豆瓣搜索兜底」展示相关条目。"
+                : "TMDB 与豆瓣均未返回匹配条目，请尝试调整关键词或稍后重试。"}
+            </span>
           </div>
         ) : null}
         <SearchResultsHeading count={filteredCandidates.length} searchView={searchView} />

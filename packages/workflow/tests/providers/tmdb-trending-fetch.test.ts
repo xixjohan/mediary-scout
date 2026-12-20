@@ -35,7 +35,7 @@ describe("fetchTmdbList", () => {
 
   it("remembers failed accesses across list pages", async () => {
     const fetchJson = vi.fn()
-      .mockRejectedValueOnce(new Error("network timeout"))
+      .mockRejectedValueOnce(new Error("ECONNREFUSED"))
       .mockResolvedValue({ results: [] });
     const accesses = [{ baseURL: "https://direct.example", readToken: "user-key" }, { baseURL: "https://proxy.example" }];
     const deadAccesses = new Set<string>();

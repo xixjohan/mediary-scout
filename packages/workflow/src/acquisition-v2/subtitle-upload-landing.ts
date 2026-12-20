@@ -21,25 +21,32 @@ export async function landSubtitlesByUpload(
     return files.map((file) => ({ outcome: "deferred" as const, key: file.key, file }));
   }
   const outcomes: SubtitleUploadOutcome[] = [];
-  for (const file of files) {
-    let landed = false;
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i]!;
+    let result:
+      | { outcome: "landed"; fileId?: string }
+      | { outcome: "needs_object_storage" }
+      | { outcome: "unavailable"; reason: string };
     try {
-      landed =
-        (
-          await storage.uploadSubtitle({
-            url: file.url,
-            filename: file.filename,
-            directoryId,
-          })
-        ).outcome === "landed";
+      result = await storage.uploadSubtitle({
+        url: file.url,
+        filename: file.filename,
+        directoryId,
+      });
     } catch {
-      landed = false;
+      result = { outcome: "unavailable", reason: "upload threw" };
     }
-    outcomes.push(
-      landed
-        ? { outcome: "landed", key: file.key, filename: file.filename }
-        : { outcome: "deferred", key: file.key, file },
-    );
+    if (result.outcome === "landed") {
+      outcomes.push({ outcome: "landed", key: file.key, filename: file.filename });
+      continue;
+    }
+    // Short-circuit immediately when upload is unavailable or requires object storage
+    // so a multi-episode pack (e.g. 77 episodes) doesn't make 76 doomed follow-up calls.
+    for (let j = i; j < files.length; j += 1) {
+      const remaining = files[j]!;
+      outcomes.push({ outcome: "deferred", key: remaining.key, file: remaining });
+    }
+    break;
   }
   return outcomes;
 }

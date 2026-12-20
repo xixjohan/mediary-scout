@@ -67,4 +67,21 @@ describe("ensureSeasonAcquisitionDirectories — verify-or-create the 115 direct
     const kids = await executor.listChildDirectories("tv_root");
     expect(kids.map((k) => k.name)).toEqual(["Show (2024)"]);
   });
+
+  it("defers staging directory creation when createStaging is false", async () => {
+    const executor = new FakeStorageExecutor();
+    const dirs = await ensureSeasonAcquisitionDirectories({
+      executor,
+      categoryParentId: "anime_root",
+      showName: "Anime",
+      year: 2026,
+      tmdbId: 270603,
+      seasons: [1],
+      workflowRunId: "run-lazy",
+      createStaging: false,
+    });
+    expect(dirs.stagingDirectoryId).toBe("");
+    const kids = await executor.listChildDirectories(dirs.showDirectoryId);
+    expect(kids.map((k) => k.name)).toEqual(["Season 01"]);
+  });
 });

@@ -109,7 +109,7 @@ mediary-scout-main/
 ├── .github/workflows/ci.yml       # GitHub Actions CI 工作流 (Node 22, PG, Vitest)
 ├── apps/
 │   ├── desktop/                   # 【桌面端】Electron 包装层 (macOS / Windows)
-│   │   ├── build/                 # 图标与 macOS 授权 entitlements
+│   │   ├── assets/                # 图标与 macOS 授权 entitlements
 │   │   ├── scripts/               # 发布戳记脚本 (stamp-release.cjs)
 │   │   ├── src/                   # Electron 主进程源码 (main.ts, server-launch.ts 等)
 │   │   ├── tests/                 # 桌面端功能单元测试

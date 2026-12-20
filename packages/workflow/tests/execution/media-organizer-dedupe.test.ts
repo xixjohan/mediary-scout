@@ -88,6 +88,43 @@ describe("MediaOrganizer.dedupeSeasonDirectories", () => {
     expect(result.archivedCount).toBe(0);
     expect(moved).toHaveLength(0);
   });
+
+  it("uses real season number from Season 02 directory and does not archive extras", async () => {
+    const moved: Array<{ fileIds: string[]; targetDirectoryId: string }> = [];
+    const storage = makeStorage({
+      children: {
+        show: [{ id: "season_02", name: "Season 02" }],
+        archive_root: [],
+        archive_anime: [],
+        archive_title: [],
+      },
+      trees: {
+        season_02: [
+          { providerFileId: "s2_e1_a", path: "[Group] Show - 01 [1080p].mp4", sizeBytes: 500 * 1024 * 1024 },
+          { providerFileId: "s2_e1_b", path: "Show - S02E01 [1080p HEVC].mkv", sizeBytes: 900 * 1024 * 1024 },
+          { providerFileId: "s2_op", path: "Show NCOP.mkv", sizeBytes: 120 * 1024 * 1024 },
+        ],
+      },
+      moved,
+    });
+    const organizer = new MediaOrganizer({
+      storage: storage as StorageExecutor,
+      archiveAdapter: new StorageArchiveAdapter({ storage: storage as any, rootCid: "archive_root" }),
+    });
+
+    const result = await organizer.dedupeSeasonDirectories({
+      showDirectoryId: "show",
+      title: "Show",
+      type: "anime",
+      year: 2025,
+      tmdbId: 99,
+    });
+
+    expect(result.archivedCount).toBe(1);
+    const archivedIds = moved.flatMap((m) => m.fileIds);
+    expect(archivedIds).toEqual(["s2_e1_a"]);
+    expect(archivedIds).not.toContain("s2_op");
+  });
 });
 
 describe("MediaOrganizer.cleanupStagingDirectories", () => {

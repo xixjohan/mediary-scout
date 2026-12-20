@@ -640,4 +640,38 @@ describe("runQueuedManualImport — 多网盘分类路由与异常状态机护�
       ),
     ).toThrow(/Illegal workflow run state transition/);
   });
+
+  it("failRun 首次落库抛错时退化为无子表的最小终态写入，防止 run 卡死在 running", async () => {
+    const repo = new InMemoryWorkflowRepository();
+    const runId = await seedQueuedRun(repo, {
+      snap: snapshot("s", FRESH_AT),
+      candidateId: "c1",
+    });
+    const originalSave = repo.saveWorkflowRunSnapshot.bind(repo);
+    let injectedFailure = false;
+    repo.saveWorkflowRunSnapshot = async (input) => {
+      if (input.workflowRun.status === "failed" && !injectedFailure && input.resourceSnapshots.length > 0) {
+        injectedFailure = true;
+        throw new Error("SNAPSHOT_VALIDATION_REJECTED");
+      }
+      return originalSave(input);
+    };
+
+    const res = await runQueuedManualImport({
+      repository: repo,
+      storage: fakeStorage({
+        transfer: async () => {
+          throw new Error("drive exploded");
+        },
+      }),
+      categoryParentDirectoryId: "tv_root",
+      now: () => new Date(NOW_MS).toISOString(),
+    });
+    expect(res.status).toBe("failed");
+    expect(injectedFailure).toBe(true);
+    const saved = await repo.getWorkflowRunSnapshot(runId, "acct_default");
+    expect(saved!.workflowRun.status).toBe("failed");
+    expect(saved!.resourceSnapshots).toHaveLength(0);
+    expect(saved!.decisions).toHaveLength(0);
+  });
 });

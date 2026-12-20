@@ -109,4 +109,70 @@ describe("worker poker", () => {
     poker.stop();
     await loop; // 必须 resolve，不能挂住
   });
+
+  it("run-next 返回非 JSON 时按 idle 处理并休眠，不进入 tight-loop", async () => {
+    const sleep = vi.fn(async () => {});
+    const log = vi.fn();
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).endsWith("/run-next")) {
+        return new Response("<html>502 Bad Gateway</html>", { status: 200 });
+      }
+      return new Response(JSON.stringify({ status: "idle" }), { status: 200 });
+    });
+    const poker = createWorkerPoker(deps({ fetchImpl, sleep, log }));
+    await poker.tick();
+    const runNextCalls = fetchImpl.mock.calls.filter(([u]) => String(u).endsWith("/run-next"));
+    expect(runNextCalls).toHaveLength(1);
+    expect(sleep).toHaveBeenCalledWith(1000);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("non-JSON"));
+  });
+
+  it("poke 传入 AbortSignal 超时保护", async () => {
+    const signals: Array<AbortSignal | null | undefined> = [];
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      signals.push(init?.signal);
+      return new Response(JSON.stringify({ status: "idle" }), { status: 200 });
+    });
+    const poker = createWorkerPoker(deps({ fetchImpl, timeoutMs: 5000 }));
+    await poker.tick();
+    expect(signals.length).toBeGreaterThanOrEqual(2);
+    expect(signals.every((s) => s instanceof AbortSignal)).toBe(true);
+  });
+
+  it("sweep 失败不推进 lastSweepAt 到完整间隔，短退避后重试", async () => {
+    let clock = 0;
+    let sweepAttempt = 0;
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).endsWith("/run-type3")) {
+        sweepAttempt += 1;
+        return sweepAttempt === 1
+          ? new Response("error", { status: 500 })
+          : new Response(JSON.stringify({ status: "ok" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ status: "idle" }), { status: 200 });
+    });
+    const poker = createWorkerPoker(
+      deps({
+        fetchImpl,
+        now: () => clock,
+        sweepEveryMs: 900_000,
+        sweepRetryBackoffMs: 60_000,
+      }),
+    );
+
+    await poker.tick(); // sweep #1 fails
+    expect(sweepAttempt).toBe(1);
+
+    clock = 30_000; // within retry backoff
+    await poker.tick();
+    expect(sweepAttempt).toBe(1);
+
+    clock = 60_000; // past retry backoff (still far before 15min sweepEveryMs!)
+    await poker.tick(); // sweep #2 succeeds
+    expect(sweepAttempt).toBe(2);
+
+    clock = 120_000; // succeeded sweep now waits full sweepEveryMs
+    await poker.tick();
+    expect(sweepAttempt).toBe(2);
+  });
 });

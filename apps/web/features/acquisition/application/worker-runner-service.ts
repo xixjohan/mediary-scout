@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { BoundedTtlMap } from "@media-track/shared";
 import {
   DEFAULT_ACCOUNT_ID,
 } from "@media-track/contracts";
@@ -52,8 +54,19 @@ import {
   resolveEffectiveStrmBaseUrl,
 } from "@media-track/workflow";
 import {
-  makeBackendSelector,
-} from "./search-backend-selector";
+  buildResourceProviderCacheKey,
+  claimDueSweepSlots,
+  createSearchProviderRegistry,
+  getOrBuildCachedResourceProvider,
+  hasClaimableQueuedRun,
+  LAST_PATROL_SUMMARY_SETTING_KEY,
+  PATROL_MAX_MONITORED_SEASONS_SETTING_KEY,
+  persistPatrolSummarySetting,
+  releaseSweepClaims,
+  resolveProviderSelection,
+  runPatrolMaintenance,
+  type PatrolScopeSummary,
+} from "./worker-runner-helpers";
 import {
   getCurrentAccountId,
   getWorkflowRepository,
@@ -142,6 +155,8 @@ import { recordPanSouHealth } from "./pansou-health";
 export function defaultQuality(): string {
   return "4K";
 }
+
+export { LAST_PATROL_SUMMARY_SETTING_KEY, PATROL_MAX_MONITORED_SEASONS_SETTING_KEY };
 
 let fakeResourceProvider: ResourceProvider | null = null;
 let fakeStorageExecutor: StorageExecutor | null = null;
@@ -250,17 +265,33 @@ async function enqueueUrgentReplacements(repository: WorkflowRepository): Promis
   }
 }
 
+async function finalizeQueuedRun(
+  repository: WorkflowRepository,
+  startedAt: string,
+  result: { status: string; workflowRunId?: string },
+  completeRequest: boolean,
+): Promise<boolean> {
+  if (result.status === "idle") return false;
+  if (result.workflowRunId) {
+    if (completeRequest) {
+      await repository.completeMediaRequestsForRun(
+        result.workflowRunId,
+        result.status === "ran" ? "ready" : "failed",
+      );
+    }
+    await pushNotificationsSince(repository, startedAt, { workflowRunId: result.workflowRunId });
+  }
+  return true;
+}
+
 async function runNextQueuedWorkflowNow(claim: QueueClaimOptions | undefined) {
   const repository = getWorkflowRepository();
-  // §7 form B: the worker resolves each CLAIMED run's account credentials via
-  // resolveAccountContext (claim-first), so bob's acquisition lands in bob's 115.
-  // The base deps below are the default account's, used as the fallback the
-  // resolver overrides per run.
+  await enqueueUrgentReplacements(repository);
+  if (!(await hasClaimableQueuedRun(repository, claim))) {
+    return { status: "idle" as const };
+  }
   const accountId = DEFAULT_ACCOUNT_ID;
   await hydratePan115CookieFromDb();
-  // The user's language preference is standing context baked into the agent
-  // instance (one global preference), so every workflow — movie, series, type2,
-  // anime — searches with it. No per-workflow plumbing.
   const [
     { model, llmConfig, preferredLanguage, qualityPreference },
     baseCreds,
@@ -270,8 +301,6 @@ async function runNextQueuedWorkflowNow(claim: QueueClaimOptions | undefined) {
     getAccountStorageCredentials(accountId),
     getWorkerResourceProvider(getAccountScopedSettings(accountId), undefined, accountId),
   ]);
-  const language = preferredLanguage === undefined ? {} : { preferredLanguage };
-  const quality = qualityPreference === undefined ? {} : { qualityPreference };
   const [storage, parents] = await Promise.all([
     getWorkerStorageExecutor(accountId, undefined, baseCreds),
     getWorkerStorageParents(accountId, undefined, baseCreds),
@@ -279,128 +308,60 @@ async function runNextQueuedWorkflowNow(claim: QueueClaimOptions | undefined) {
   const resolveAccountContext = buildAccountContextResolver();
   const startedAt = new Date().toISOString();
   const onAuthErrorFreeze = (id: string, reason: string) => freezeConnectedStorage(id, reason);
-  const claimOption = claim === undefined ? {} : { claim };
-  // Urgent user messages ("现在处理", written mid-run, or retry after a failure) get a
-  // replace_request as soon as the queue is free — never waiting for the patrol.
-  await enqueueUrgentReplacements(repository);
+  const baseOpts = {
+    repository,
+    resourceProvider,
+    storage,
+    model,
+    llmConfig,
+    ...(preferredLanguage === undefined ? {} : { preferredLanguage }),
+    ...(qualityPreference === undefined ? {} : { qualityPreference }),
+    resolveAccountContext,
+    onAuthErrorFreeze,
+    mayStartRun,
+    ...(claim === undefined ? {} : { claim }),
+  };
+
   const type2 = await runQueuedType2Workflow({
-    repository,
-    resourceProvider,
-    storage,
-    model,
-    // Free-tier failure copy (Task 5): lets the worker's failure handler run
-    // isFreeLlmPreset on the BASE model config; per-account runs override via
-    // resolveAccountContext's llmConfig.
-    llmConfig,
-    ...language,
-    ...quality,
+    ...baseOpts,
     storageParentDirectoryId: parents.tv,
     animeStorageParentDirectoryId: parents.anime,
-    resolveAccountContext,
-    onAuthErrorFreeze,
-    mayStartRun,
-    ...claimOption,
   });
-  if (type2.status !== "idle") {
-    await repository.completeMediaRequestsForRun(type2.workflowRunId, type2.status === "ran" ? "ready" : "failed");
-    await pushNotificationsSince(repository, startedAt, { workflowRunId: type2.workflowRunId });
-    return type2;
-  }
+  if (await finalizeQueuedRun(repository, startedAt, type2, true)) return type2;
+
   const series = await runQueuedSeriesInitialization({
-    repository,
-    resourceProvider,
-    storage,
-    model,
-    // Free-tier failure copy (Task 5): lets the worker's failure handler run
-    // isFreeLlmPreset on the BASE model config; per-account runs override via
-    // resolveAccountContext's llmConfig.
-    llmConfig,
-    ...language,
-    ...quality,
+    ...baseOpts,
     storageParentDirectoryId: parents.tv,
     animeStorageParentDirectoryId: parents.anime,
-    resolveAccountContext,
-    onAuthErrorFreeze,
-    mayStartRun,
-    ...claimOption,
   });
-  if (series.status !== "idle") {
-    await repository.completeMediaRequestsForRun(series.workflowRunId, series.status === "ran" ? "ready" : "failed");
-    await pushNotificationsSince(repository, startedAt, { workflowRunId: series.workflowRunId });
-    return series;
-  }
+  if (await finalizeQueuedRun(repository, startedAt, series, true)) return series;
+
   const movie = await runQueuedMovieAcquisition({
-    repository,
-    resourceProvider,
-    storage,
-    model,
-    // Free-tier failure copy (Task 5): lets the worker's failure handler run
-    // isFreeLlmPreset on the BASE model config; per-account runs override via
-    // resolveAccountContext's llmConfig.
-    llmConfig,
-    ...language,
-    ...quality,
+    ...baseOpts,
     moviesParentDirectoryId: parents.movies,
-    resolveAccountContext,
-    onAuthErrorFreeze,
-    mayStartRun,
-    ...claimOption,
   });
-  if (movie.status !== "idle") {
-    await repository.completeMediaRequestsForRun(movie.workflowRunId, movie.status === "ran" ? "ready" : "failed");
-    await pushNotificationsSince(repository, startedAt, { workflowRunId: movie.workflowRunId });
-    return movie;
-  }
-  const seasonMetadataSync = syncOption().syncSeasonMetadata;
+  if (await finalizeQueuedRun(repository, startedAt, movie, true)) return movie;
+
+  const sync = syncOption();
   const manualSearch = await runQueuedType3Monitoring({
-    repository,
-    resourceProvider,
-    storage,
-    model,
-    llmConfig,
-    ...language,
-    ...quality,
+    ...baseOpts,
     storageParentDirectoryId: parents.tv,
     animeStorageParentDirectoryId: parents.anime,
     moviesParentDirectoryId: parents.movies,
-    ...(seasonMetadataSync === undefined ? {} : { syncSeasonMetadata: seasonMetadataSync }),
-    resolveAccountContext,
-    onAuthErrorFreeze,
-    mayStartRun,
-    ...claimOption,
+    ...sync,
   });
-  if (manualSearch.status !== "idle") {
-    await pushNotificationsSince(repository, startedAt, { workflowRunId: manualSearch.workflowRunId });
-    return manualSearch;
-  }
+  if (await finalizeQueuedRun(repository, startedAt, manualSearch, false)) return manualSearch;
+
   const replace = await runQueuedReplaceRequest({
-    repository,
-    resourceProvider,
-    storage,
-    model,
-    // Free-tier failure copy (Task 5): lets the worker's failure handler run
-    // isFreeLlmPreset on the BASE model config; per-account runs override via
-    // resolveAccountContext's llmConfig.
-    llmConfig,
-    ...language,
-    ...quality,
+    ...baseOpts,
     storageParentDirectoryId: parents.tv,
     animeStorageParentDirectoryId: parents.anime,
     moviesParentDirectoryId: parents.movies,
-    resolveAccountContext,
-    onAuthErrorFreeze,
-    mayStartRun,
-    ...claimOption,
-    // A work with 待换 episodes skips the patrol, where TMDB sync normally happens.
-    ...syncOption(),
+    ...sync,
   });
-  if (replace.status !== "idle") {
-    await pushNotificationsSince(repository, startedAt, { workflowRunId: replace.workflowRunId });
-    return replace;
-  }
-  // Manual import. Placed before the patrol and the staging recovery: the user is
-  // waiting on it, and it holds a title lock, so leaving it queued blocks that
-  // title's other work. A movie goes under the movie parent; a season under TV/Anime.
+  if (await finalizeQueuedRun(repository, startedAt, replace, false)) return replace;
+
+  const claimOption = claim === undefined ? {} : { claim };
   const manualImport = await runQueuedManualImport({
     repository,
     storage,
@@ -412,11 +373,8 @@ async function runNextQueuedWorkflowNow(claim: QueueClaimOptions | undefined) {
     onAuthErrorFreeze,
     ...claimOption,
   });
-  if (manualImport.status !== "idle") {
-    return manualImport;
-  }
-  // 站长关键字投放：用户显式指定目标目录，不需要 category parents。排在手动入库
-  // 之后、staging recovery 之前——它同样持有标题锁且用户在等结果。
+  if (manualImport.status !== "idle") return manualImport;
+
   const ownerIngest = await runQueuedOwnerIngest({
     repository,
     storage,
@@ -424,25 +382,9 @@ async function runNextQueuedWorkflowNow(claim: QueueClaimOptions | undefined) {
     onAuthErrorFreeze,
     ...claimOption,
   });
-  if (ownerIngest.status !== "idle") {
-    return ownerIngest;
-  }
-  // Leftover staging heals itself. No notification and no push — llmConfig is
-  // still passed so a free-preset 429/5xx transient error triggers auto-requeue
-  // instead of terminally failing the recovery run.
-  return runQueuedStagingRecovery({
-    repository,
-    resourceProvider,
-    storage,
-    model,
-    llmConfig,
-    ...language,
-    ...quality,
-    resolveAccountContext,
-    onAuthErrorFreeze,
-    mayStartRun,
-    ...claimOption,
-  });
+  if (ownerIngest.status !== "idle") return ownerIngest;
+
+  return runQueuedStagingRecovery(baseOpts);
 }
 
 /** The in-process worker's limit on queued runs going at once (same setting as the patrol). */
@@ -488,19 +430,6 @@ async function pushNotificationsSince(
       const list = byAccount.get(accountId) ?? [];
       list.push({ connectedStorageId, notification });
       byAccount.set(accountId, list);
-    }
-
-    if (opts.workflowRunId) {
-      const requests = await targetRepository.listMediaRequests();
-      const runRequests = requests.filter((r) => r.workflowRunId === opts.workflowRunId);
-      for (const req of runRequests) {
-        if (!byAccount.has(req.accountId)) {
-          const primaryEntries = Array.from(byAccount.values())[0];
-          if (primaryEntries && primaryEntries.length > 0) {
-            byAccount.set(req.accountId, [...primaryEntries]);
-          }
-        }
-      }
     }
 
     for (const [accountId, entries] of byAccount) {
@@ -577,84 +506,60 @@ export async function runScheduledType3(options?: { force?: boolean }): Promise<
   return whileInFlight(() => runScheduledType3Now(options));
 }
 
+async function runScheduledJanitorSafe(repository: WorkflowRepository): Promise<boolean> {
+  try {
+    const janitor = await sweepOrphanStagingDirs({
+      repository,
+      drives: await stagingJanitorDrives(),
+      now: new Date().toISOString(),
+      mayStartRun,
+    });
+    return janitor.held;
+  } catch (error) {
+    console.error(
+      `[patrol] staging janitor failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return false;
+  }
+}
+
+async function resolveConfiguredMaxSeasons(repository: WorkflowRepository): Promise<string | undefined> {
+  const fromDb = (await repository.getSetting(PATROL_MAX_MONITORED_SEASONS_SETTING_KEY))?.trim();
+  return fromDb || process.env.MEDIA_TRACK_MAX_MONITORED_SEASONS?.trim() || undefined;
+}
+
 async function runScheduledType3Now(options?: { force?: boolean }): Promise<ScheduledType3Result> {
   const repository = getWorkflowRepository();
-  let claimedNow: string[] = [];
-  let priorClaims: string[] = [];
-  let claimDate = "";
-  if (!options?.force) {
-    const times = await getDailySweepTimes(repository);
-    const { date, hhmm } = beijingDateTime();
-    priorClaims = await readSweepClaims(repository, date);
-    const due = times.filter((slot) => hhmm >= slot && !priorClaims.includes(slot));
-    if (due.length === 0) {
-      // 还有未到点的 slot → 今天还会再跑，如实报 before_scheduled_time + 下一个
-      // 时间点；只有过了最后一个 slot 且全部认领过才是 already_swept_today。
-      const next = times.find((slot) => slot > hhmm);
-      if (next) {
-        return { skipped: "before_scheduled_time", scheduledFor: next, outcomes: [] };
-      }
-      return { skipped: "already_swept_today", outcomes: [] };
-    }
-    // 先认领后跑（含本次到期的全部 slot）。认领是普通 setSetting（非原子 CAS），
-    // 极端并发双触发理论上可能都读到旧认领而各跑一次——进程内 worker 是单例串行
-    // tick，外部 ping 撞车时下游 per-season reserveWorkflowRun 保证幂等（重复
-    // sweep 的 run 全部 skipped_active），故不为此引入跨引擎原子机制。整体失败在
-    // catch 里回滚到 priorClaims，下一个 tick 重试今天而不是等到明天。
-    claimDate = date;
-    claimedNow = due;
-    await repository.setSetting(
-      LAST_SWEEP_CLAIMS_SETTING_KEY,
-      JSON.stringify({ date, slots: [...new Set([...priorClaims, ...due])].sort() }),
-    );
+  const times = await getDailySweepTimes(repository);
+  const claimDecision = await claimDueSweepSlots(repository, times, Boolean(options?.force));
+  if (claimDecision.skipped !== null) {
+    return claimDecision.skipped === "before_scheduled_time"
+      ? { skipped: "before_scheduled_time", scheduledFor: claimDecision.scheduledFor, outcomes: [] }
+      : { skipped: "already_swept_today", outcomes: [] };
   }
+  const { claimDate, priorClaims, claimedNow } = claimDecision;
   const startedAt = new Date().toISOString();
-  // Opportunistic history GC: drop finished runs (and children) older than 30d so
-  // the claim/activity paths stay lean. Best-effort — never blocks the sweep.
-  try {
-    const cutoff = new Date(Date.parse(startedAt) - FINISHED_RUN_RETENTION_MS).toISOString();
-    const pruned = await repository.pruneFinishedWorkflowRuns(cutoff);
-    if (pruned > 0) {
-      console.log(`[patrol] pruned ${pruned} finished workflow run(s) older than 30d`);
-    }
-  } catch (error) {
-    console.error(
-      `[patrol] pruneFinishedWorkflowRuns failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  // 机会性死链回收（任务单 S3.4，P8）：过期软链此前只被读取过滤、从不删除，
-  // 表无限增长。永久链（115 分享没了）永不回收。Best-effort，不阻断了巡检。
-  try {
-    const reaped = await repository.reapExpiredDeadLinks();
-    if (reaped > 0) {
-      console.log(`[patrol] reaped ${reaped} expired soft dead-link(s)`);
-    }
-    const stats = await repository.deadLinkStats();
-    if (stats.softExpired > 0 || stats.permanent > 50) {
-      // 可回收残留（不该发生）或永久链堆积时的可见信号（P8 风控感知）。
-      console.log(
-        `[patrol] dead-links: total=${stats.total} permanent=${stats.permanent} ` +
-          `softActive=${stats.softActive} softExpired=${stats.softExpired}`,
-      );
-    }
-  } catch (error) {
-    console.error(
-      `[patrol] dead-link reap failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  let result: Awaited<ReturnType<typeof runScheduledType3Monitoring>>;
-  // Set when an update hold stopped a show from being reserved mid-sweep: the sweep is
-  // then not complete, and its slots must stay open for the new version.
+  await runPatrolMaintenance(repository, startedAt);
+
   let heldBack = false;
+  let scopeSummary: PatrolScopeSummary | null = null;
+  const saveSummary = (
+    outcomes: Awaited<ReturnType<typeof runScheduledType3Monitoring>>,
+    topLevelError?: unknown,
+  ) =>
+    persistPatrolSummarySetting({ repository, startedAt, outcomes, scopeSummary, topLevelError });
+
   try {
     await hydratePan115CookieFromDb();
     const sync = tmdbSeasonMetadataSync();
     const accountId = await getCurrentAccountId();
-    const { model, llmConfig, preferredLanguage, qualityPreference } = await getAgentModel(getAccountScopedSettings(accountId));
+    const scoped = getAccountScopedSettings(accountId);
+    const { model, llmConfig, preferredLanguage, qualityPreference } = await getAgentModel(scoped);
     const parents = await getWorkerStorageParents(accountId);
-    result = await runScheduledType3Monitoring({
+    const configuredMaxRaw = await resolveConfiguredMaxSeasons(repository);
+    const result = await runScheduledType3Monitoring({
       repository,
-      resourceProvider: await getWorkerResourceProvider(getAccountScopedSettings(accountId), undefined, accountId),
+      resourceProvider: await getWorkerResourceProvider(scoped, undefined, accountId),
       storage: await getWorkerStorageExecutor(accountId),
       model,
       llmConfig,
@@ -665,6 +570,11 @@ async function runScheduledType3Now(options?: { force?: boolean }): Promise<Sche
       moviesParentDirectoryId: parents.movies,
       staleActiveRunTimeoutMs: 30 * 60 * 1000,
       maxConcurrentRuns: await getPatrolConcurrency(repository),
+      ...(configuredMaxRaw ? { configuredMaxMonitoredSeasons: configuredMaxRaw } : {}),
+      patrolsPerDay: times.length,
+      onScopeDecision: (summary) => {
+        scopeSummary = summary;
+      },
       resolveDriveId: defaultDriveIdOf,
       resolveAccountContext: buildAccountContextResolver(),
       onAuthErrorFreeze: (id, reason) => freezeConnectedStorage(id, reason),
@@ -675,53 +585,25 @@ async function runScheduledType3Now(options?: { force?: boolean }): Promise<Sche
       },
       ...(sync ? { syncSeasonMetadata: sync } : {}),
     });
-    // Release this call's slots (as on a failure) and do not stamp a completed sweep,
-    // so the new version patrols the rest today. Seasons that did run are only re-checked.
-    const stopForUpdate = async () => {
-      if (claimedNow.length > 0) {
-        await repository.setSetting(
-          LAST_SWEEP_CLAIMS_SETTING_KEY,
-          JSON.stringify({ date: claimDate, slots: priorClaims }),
-        );
-      }
+
+    const stopForUpdate = async (): Promise<ScheduledType3Result> => {
+      await releaseSweepClaims(repository, claimDate, priorClaims, claimedNow);
+      await saveSummary(result);
       await pushNotificationsSince(repository, startedAt, { sweep: true });
-      return { skipped: "update_in_progress" as const, outcomes: result };
+      return { skipped: "update_in_progress", outcomes: result };
     };
+
     if (heldBack) return await stopForUpdate();
-    try {
-      const janitor = await sweepOrphanStagingDirs({
-        repository,
-        drives: await stagingJanitorDrives(),
-        now: new Date().toISOString(),
-        mayStartRun,
-      });
-      if (janitor.held) heldBack = true;
-    } catch (error) {
-      console.error(
-        `[patrol] staging janitor failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-    // The janitor stopped for an update, or the hold started after both had passed their
-    // checks: either way the new version should run today's sweep, so do not mark it done.
+    if (await runScheduledJanitorSafe(repository)) heldBack = true;
     if (heldBack || !mayStartRun()) return await stopForUpdate();
+
+    await saveSummary(result);
     await repository.setSetting(LAST_SWEEP_COMPLETED_AT_SETTING_KEY, new Date().toISOString());
     await pushNotificationsSince(repository, startedAt, { sweep: true });
     return { outcomes: result };
   } catch (error) {
-    // The sweep failed before completing — release THIS call's claims (keep the
-    // prior ones) so the next ping retries today's due slots instead of skipping
-    // until tomorrow. Per-season failures are swallowed inside the monitor, so
-    // this only fires on infra-level errors.
-    if (claimedNow.length > 0) {
-      try {
-        await repository.setSetting(
-          LAST_SWEEP_CLAIMS_SETTING_KEY,
-          JSON.stringify({ date: claimDate, slots: priorClaims }),
-        );
-      } catch {
-        // best-effort release; nothing else to do
-      }
-    }
+    await saveSummary([], error);
+    await releaseSweepClaims(repository, claimDate, priorClaims, claimedNow, true);
     throw error;
   }
 }
@@ -811,78 +693,49 @@ export async function getWorkerResourceProvider(
   accountId?: string,
   options?: { backends?: readonly SearchBackend[] | undefined },
 ): Promise<ResourceProvider> {
-  const effectiveAccountId = accountId ?? (await getCurrentAccountId());
-  const effectiveSettings = settings ?? getAccountScopedSettings(effectiveAccountId);
   if (process.env.MEDIA_TRACK_WORKFLOW_ADAPTER === "pansou") {
-    // Per-brand assembly: a quark drive gets PanSou restricted to quark links and
-    // NO Prowlarr (磁力 115-only); a 115 drive gets PanSou(115/magnet) + Prowlarr.
-    const kinds: readonly string[] = isRegisteredStorageProvider(provider)
-      ? getStorageBrand(provider).resourceProviderKinds
-      : ["pansou-115", "prowlarr"];
-    // 夸克 → quark-only links; 光鸭 → guangya + magnet; 115 → 115 + magnet.
-    const allowedTypes: ResourceType[] = allowedResourceTypesForKinds(kinds);
-    const registry = new SearchProviderRegistry({
-      strategy: "parallel",
-      extensionManager: getExtensionManager(),
+    const effectiveAccountId = accountId ?? (await getCurrentAccountId());
+    const effectiveSettings = settings ?? getAccountScopedSettings(effectiveAccountId);
+    const { allowedTypes, wantsPanSou, wantsProwlarr, wantsHaisou, sortedBackends } =
+      resolveProviderSelection(provider, options?.backends);
+
+    const [resolvedPanSouBaseUrl, panSouAuth, prowlarr, haisouApiKey] = await Promise.all([
+      wantsPanSou
+        ? effectiveSettings.getSetting(PANSOU_BASE_URL_SETTING_KEY).then(resolveUserPanSouBaseUrl)
+        : Promise.resolve(""),
+      wantsPanSou ? getPanSouAuth(effectiveSettings) : Promise.resolve(undefined),
+      wantsProwlarr ? getProwlarrConfig(effectiveSettings) : Promise.resolve(undefined),
+      wantsHaisou ? getHaisouApiKey(effectiveSettings) : Promise.resolve(undefined),
+    ]);
+
+    const cacheKey = buildResourceProviderCacheKey({
+      accountId: effectiveAccountId,
+      provider,
+      sortedBackends,
+      allowedTypes,
+      resolvedPanSouBaseUrl,
+      panSouAuth,
+      prowlarr,
+      haisouApiKey,
     });
-    // 后端选择（可选）：`backends` 缺失或为空 = 沿用账号已配置的全部后端。
-    // 选择的语义是「本次检索用哪几个源」，不是「把没选的源关掉」——配置仍归设置页。
-    // 品牌约束仍优先：选了 Prowlarr，但目标盘产不出磁力（夸克/天翼），直接跳过。
-    const wants = makeBackendSelector(options?.backends);
 
-    if (wants("pansou")) {
-      registry.registerProvider({
-        id: "pansou",
-        name: "pansou",
-        provider: buildPanSouProviderChain({
-          userBaseURL: resolveUserPanSouBaseUrl(
-            await effectiveSettings.getSetting(PANSOU_BASE_URL_SETTING_KEY),
-          ),
-          allowedTypes,
-          auth: await getPanSouAuth(effectiveSettings),
-          onSourceHealth: (healthy) => {
-            void recordPanSouHealth(healthy, effectiveAccountId);
-          },
-        }),
-      });
-    }
-
-    if (kinds.includes("prowlarr") && wants("prowlarr")) {
-      const prowlarr = await getProwlarrConfig(effectiveSettings);
-      if (prowlarr.baseURL && prowlarr.apiKey) {
-        registry.registerProvider({
-          id: "prowlarr",
-          name: "prowlarr",
-          provider: new ProwlarrResourceProvider({ baseURL: prowlarr.baseURL, apiKey: prowlarr.apiKey }),
-        });
-      }
-    }
-    if (wants("haisou")) {
-      const haisouApiKey = await getHaisouApiKey(effectiveSettings);
-      if (haisouApiKey) {
-        registry.registerProvider({
-          id: "haisou",
-          name: "haisou",
-          provider: new HaisouResourceProvider({ apiKey: haisouApiKey, allowedTypes }),
-        });
-      }
-    }
-
-    await registry.syncExtensions();
-    return registry;
+    return getOrBuildCachedResourceProvider(cacheKey, () =>
+      createSearchProviderRegistry({
+        extensionManager: getExtensionManager(),
+        effectiveAccountId,
+        allowedTypes,
+        wantsPanSou,
+        resolvedPanSouBaseUrl,
+        panSouAuth,
+        prowlarr,
+        haisouApiKey,
+      }),
+    );
   }
   fakeResourceProvider ??= new FakeResourceProvider({
     keywordResults: {
-      "翘楚 4K": [
-        {
-          title: "翘楚 S01E01-S01E12 4K",
-        },
-      ],
-      "绝命毒师 4K": [
-        {
-          title: "绝命毒师 S01E01-S01E07 4K",
-        },
-      ],
+      "翘楚 4K": [{ title: "翘楚 S01E01-S01E12 4K" }],
+      "绝命毒师 4K": [{ title: "绝命毒师 S01E01-S01E07 4K" }],
     },
   });
   return fakeResourceProvider;

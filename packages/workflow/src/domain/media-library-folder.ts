@@ -1,10 +1,15 @@
 import type { StorageExecutor } from "./ports.js";
+import { sanitizeFileSegment } from "./movie-file-name.js";
 
-function folderYear(year: number | string | null | undefined): string {
-  if (year === null || year === undefined || year === "" || year === 0 || year === "0") {
-    return "—";
+function normalizeFolderYear(year: number | string | null | undefined): string | null {
+  if (year === null || year === undefined || year === 0) {
+    return null;
   }
-  return String(year);
+  const text = String(year).trim();
+  if (!text || text === "0" || text === "—") {
+    return null;
+  }
+  return text;
 }
 
 /** Canonical cloud folder name for a title root under Movies/TV/Anime. */
@@ -13,7 +18,9 @@ export function mediaLibraryFolderName(input: {
   year: number | string | null | undefined;
   tmdbId: number;
 }): string {
-  return `${input.title} (${folderYear(input.year)}) {tmdb-${input.tmdbId}}`;
+  const title = sanitizeFileSegment(input.title);
+  const year = normalizeFolderYear(input.year);
+  return year ? `${title} (${year}) {tmdb-${input.tmdbId}}` : `${title} {tmdb-${input.tmdbId}}`;
 }
 
 /** The `{tmdb-N}` suffix of a new-style folder, or null for a legacy name. */
@@ -29,33 +36,124 @@ export function legacyMediaLibraryFolderName(input: {
   title: string;
   year: number | string | null | undefined;
 }): string {
-  return `${input.title} (${folderYear(input.year)})`;
+  const title = sanitizeFileSegment(input.title);
+  const year = normalizeFolderYear(input.year);
+  return year ? `${title} (${year})` : title;
 }
 
-/**
- * Find-or-create the title root under a category parent.
- * Prefer the new `{tmdb-N}` name; if only the legacy `Title (Year)` exists, reuse it
- * (do not auto-rename this round).
- */
-export async function ensureMediaLibraryDirectory(input: {
-  executor: Pick<StorageExecutor, "createDirectory" | "listChildDirectories">;
+export interface CrossCategoryDirectoryMatch {
+  directoryId: string;
+  folderName: string;
   parentId: string;
+  /** True when the matched folder lives under a sibling category (not the preferred primary). */
+  isCategoryMismatch: boolean;
+  /** Every matching folder found across all scanned category parents (for conflict/twin detection). */
+  allMatches: Array<{ directoryId: string; folderName: string; parentId: string }>;
+}
+
+function buildLibraryFolderCandidates(input: {
   title: string;
   year: number | string | null | undefined;
   tmdbId: number;
-}): Promise<string> {
+}): { preferred: string; fallbackCandidates: string[] } {
+  const sanitizedTitle = sanitizeFileSegment(input.title);
+  const year = normalizeFolderYear(input.year);
   const preferred = mediaLibraryFolderName({
     title: input.title,
     year: input.year,
     tmdbId: input.tmdbId,
   });
   const legacy = legacyMediaLibraryFolderName({ title: input.title, year: input.year });
+  const fallbackCandidates = year
+    ? [preferred, legacy]
+    : [preferred, legacy, `${sanitizedTitle} (—) {tmdb-${input.tmdbId}}`, `${sanitizedTitle} (—)`];
+  return { preferred, fallbackCandidates };
+}
 
+/**
+ * Scan the preferred category parent plus any sibling category parents (e.g. TV ↔ Anime)
+ * for an existing folder matching `{tmdb-N}` or legacy exact folder names.
+ */
+export async function findMediaLibraryDirectoryAcrossCategories(input: {
+  executor: Pick<StorageExecutor, "listChildDirectories">;
+  parentId: string;
+  alternateParentIds?: readonly string[];
+  title: string;
+  year: number | string | null | undefined;
+  tmdbId: number;
+}): Promise<CrossCategoryDirectoryMatch | null> {
+  const uniqueParents = Array.from(
+    new Set([input.parentId, ...(input.alternateParentIds ?? [])].filter((id) => Boolean(id))),
+  );
+  const { fallbackCandidates } = buildLibraryFolderCandidates(input);
+  const allMatches: Array<{ directoryId: string; folderName: string; parentId: string }> = [];
+
+  for (const parentId of uniqueParents) {
+    let children: Array<{ id: string; name: string }>;
+    try {
+      children = await input.executor.listChildDirectories(parentId);
+    } catch {
+      continue;
+    }
+    const tmdbHit = children.find((child) => tmdbIdFromMediaLibraryFolderName(child.name) === input.tmdbId);
+    if (tmdbHit) {
+      allMatches.push({ directoryId: tmdbHit.id, folderName: tmdbHit.name, parentId });
+      continue;
+    }
+    for (const candidate of fallbackCandidates) {
+      const legacyHit = children.find((child) => child.name === candidate);
+      if (legacyHit) {
+        allMatches.push({ directoryId: legacyHit.id, folderName: legacyHit.name, parentId });
+        break;
+      }
+    }
+  }
+
+  if (allMatches.length === 0) return null;
+  const primaryHit = allMatches.find((m) => m.parentId === input.parentId) ?? allMatches[0]!;
+  return {
+    directoryId: primaryHit.directoryId,
+    folderName: primaryHit.folderName,
+    parentId: primaryHit.parentId,
+    isCategoryMismatch: primaryHit.parentId !== input.parentId,
+    allMatches,
+  };
+}
+
+/**
+ * Find-or-create the title root under a category parent.
+ * Prefer the new `{tmdb-N}` name; if only a legacy folder (`Title (Year)`, `Title`,
+ * or older `Title (—) {tmdb-N}` / `Title (—)`), or an existing match under a sibling
+ * category (e.g. TV ↔ Anime), reuse it without duplicating.
+ */
+export async function ensureMediaLibraryDirectory(input: {
+  executor: Pick<StorageExecutor, "createDirectory" | "listChildDirectories">;
+  parentId: string;
+  alternateParentIds?: readonly string[];
+  title: string;
+  year: number | string | null | undefined;
+  tmdbId: number;
+}): Promise<string> {
+  const { preferred, fallbackCandidates } = buildLibraryFolderCandidates(input);
   const children = await input.executor.listChildDirectories(input.parentId);
-  const hitPreferred = children.find((child) => child.name === preferred);
-  if (hitPreferred) return hitPreferred.id;
-  const hitLegacy = children.find((child) => child.name === legacy);
-  if (hitLegacy) return hitLegacy.id;
+  for (const candidate of fallbackCandidates) {
+    const hit = children.find((child) => child.name === candidate);
+    if (hit) return hit.id;
+  }
+  const tmdbHit = children.find((child) => tmdbIdFromMediaLibraryFolderName(child.name) === input.tmdbId);
+  if (tmdbHit) return tmdbHit.id;
+
+  if (input.alternateParentIds && input.alternateParentIds.length > 0) {
+    const crossHit = await findMediaLibraryDirectoryAcrossCategories({
+      executor: input.executor,
+      parentId: input.parentId,
+      alternateParentIds: input.alternateParentIds,
+      title: input.title,
+      year: input.year,
+      tmdbId: input.tmdbId,
+    });
+    if (crossHit) return crossHit.directoryId;
+  }
 
   return input.executor.createDirectory({ name: preferred, parentId: input.parentId });
 }

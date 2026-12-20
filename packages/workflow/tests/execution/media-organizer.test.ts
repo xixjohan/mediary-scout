@@ -223,6 +223,79 @@ describe("MediaOrganizer", () => {
     expect(stagingRemoved).toBe(true);
   });
 
+  it("moves and renames matching sidecar subtitles, skips colliding renames, and records rename errors", async () => {
+    const movedFiles: Array<{ fileIds: string[]; targetDirectoryId: string }> = [];
+    const renamedFiles: Array<{ directoryId: string; fileId: string; newName: string }> = [];
+
+    const mockStorage: Partial<StorageExecutor> = {
+      listChildDirectories: vi.fn(async (dirId: string) => {
+        if (dirId === "show_root") return [{ id: "season_01_id", name: "Season 01" }];
+        return [];
+      }),
+      listTree: vi.fn(async ({ directoryId }) => {
+        if (directoryId === "staging_id") {
+          return [
+            { providerFileId: "ep1", path: "[Group] Show - 01 [1080p].mkv", sizeBytes: 1_000_000_000 },
+            { providerFileId: "ep1_sub_zh", path: "[Group] Show - 01 [1080p].zh.ass", sizeBytes: 120_000 },
+            { providerFileId: "ep2", path: "[Group] Show - 02 [1080p].mkv", sizeBytes: 1_000_000_000 },
+            { providerFileId: "ep3", path: "[Group] Show - 03 [1080p].mkv", sizeBytes: 1_000_000_000 },
+          ];
+        }
+        if (directoryId === "season_01_id") {
+          return [
+            { providerFileId: "existing_ep2", path: "Show - S01E02 [Group] [1080p].mkv", sizeBytes: 900_000_000 },
+          ];
+        }
+        return [];
+      }),
+      createDirectory: vi.fn(async ({ name }) => `created_${name}`),
+      moveFiles: vi.fn(async (input) => {
+        movedFiles.push(input);
+        return { moved: input.fileIds };
+      }),
+      removeDirectory: vi.fn(async () => ({ removed: true })),
+      renameFile: vi.fn(async (input) => {
+        if (input.fileId === "ep3") {
+          throw new Error("upstream rename failed");
+        }
+        renamedFiles.push(input);
+      }),
+    };
+
+    const organizer = new MediaOrganizer({
+      storage: mockStorage as StorageExecutor,
+      archiveAdapter: new StorageArchiveAdapter({ storage: mockStorage as any, rootCid: "archive_root" }),
+    });
+
+    const result = await organizer.organizeStagingDirectory({
+      stagingDirectoryId: "staging_id",
+      showDirectoryId: "show_root",
+      title: "Show",
+      type: "anime",
+      year: 2025,
+      tmdbId: 123,
+    });
+
+    expect(renamedFiles).toContainEqual({
+      directoryId: "season_01_id",
+      fileId: "ep1",
+      newName: "Show - S01E01 [Group] [1080p].mkv",
+    });
+    expect(renamedFiles).toContainEqual({
+      directoryId: "season_01_id",
+      fileId: "ep1_sub_zh",
+      newName: "Show - S01E01 [Group] [1080p].zh.ass",
+    });
+    expect(movedFiles).toContainEqual({
+      fileIds: ["ep1_sub_zh"],
+      targetDirectoryId: "season_01_id",
+    });
+    expect(result.renameConflicts).toContain("Show - S01E02 [Group] [1080p].mkv");
+    expect(result.renameErrors).toHaveLength(1);
+    expect(result.renameErrors?.[0]?.fileId).toBe("ep3");
+    expect(result.renameErrors?.[0]?.error).toContain("upstream rename failed");
+  });
+
   describe("cleanupStagingDirectories", () => {
     it("safely removes empty staging directories and directories with only safe metadata/junk remnants", async () => {
       const removedDirs: string[] = [];

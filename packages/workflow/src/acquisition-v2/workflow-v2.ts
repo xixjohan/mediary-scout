@@ -50,6 +50,8 @@ export interface RunAcquisitionV2WorkflowRequest {
   title: { name: string; year: number; aliases: string[]; tmdbId: number };
   /** Library category parent (Movies/TV/Anime), chosen by title.type upstream. */
   categoryParentId: string;
+  /** Sibling category parent(s) checked before creating a new folder (prevents TV/Anime twins). */
+  alternateCategoryParentIds?: string[];
   seasons: V2WorkflowSeason[];
   qualityPreference: string;
   /** 实有 = the DB obtained marks for this title (the agent's prior markObtained).
@@ -164,7 +166,23 @@ export async function runAcquisitionV2Workflow(
         tmdbId: request.title.tmdbId,
         seasons: request.seasons.map((season) => season.seasonNumber),
         workflowRunId: request.workflowRunId,
+        ...(request.alternateCategoryParentIds?.length
+          ? { alternateCategoryParentIds: request.alternateCategoryParentIds }
+          : {}),
+        createStaging: false,
       });
+
+  let createdStagingDirectoryId: string | undefined = directories.stagingDirectoryId || undefined;
+  const ensureStagingDirectory = async (): Promise<string> => {
+    if (createdStagingDirectoryId) return createdStagingDirectoryId;
+    const id = await request.executor.createDirectory({
+      name: `staging-${request.workflowRunId}`,
+      parentId: directories.showDirectoryId,
+    });
+    createdStagingDirectoryId = id;
+    directories.stagingDirectoryId = id;
+    return id;
+  };
 
   // Harness-level leak guard: whatever the agent does (covers, fails, or
   // reportNoCoverage), the run's staging dir is discarded when this returns or
@@ -188,6 +206,7 @@ export async function runAcquisitionV2Workflow(
     {
       executor: request.executor,
       stagingDirectoryId: directories.stagingDirectoryId,
+      getStagingDirectoryId: () => createdStagingDirectoryId,
       parentDirectoryId: directories.showDirectoryId,
       onLeak: (leak) => leaks.push(leak),
       onCleanupUnverified: (event) => unverified.push(event),
@@ -284,6 +303,7 @@ export async function runAcquisitionV2Workflow(
       ...(request.title.tmdbId ? { tmdbId: request.title.tmdbId } : {}),
     },
     stagingDirectoryId: directories.stagingDirectoryId,
+    ...(request.stagingRecovery ? {} : { ensureStagingDirectory }),
     targetSeasonDirectoryIds: directories.seasonDirectoryIds,
     ...(request.searchBudget === undefined ? {} : { searchBudget: request.searchBudget }),
     ...(request.maxSteps === undefined ? {} : { maxSteps: request.maxSteps }),

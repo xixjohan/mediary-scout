@@ -270,6 +270,12 @@ describe("mapResourceStreamEvent — 流式事件映射", () => {
     if (err.kind === "error") {
       expect(err.message).toBe("网关超时");
     }
+
+    const errMsg = mapResourceStreamEvent({ type: "error", kind: "error", message: "上游错误" });
+    expect(errMsg.kind).toBe("error");
+    if (errMsg.kind === "error") {
+      expect(errMsg.message).toBe("上游错误");
+    }
   });
 });
 

@@ -53,7 +53,7 @@ function CandidateCardActions({
   }
   if (isTv && trackedLabel !== null) {
     return (
-      <Link className="primary-button" href={showHref(candidate.tmdbId, "search", storageId, candidate.mediaType, searchQuery)}>
+      <Link prefetch={false} className="primary-button" href={showHref(candidate.tmdbId, "search", storageId, candidate.mediaType, searchQuery)}>
         查看详情
       </Link>
     );
@@ -78,6 +78,21 @@ function CandidateCardActions({
     );
   }
   return null;
+}
+
+function resolveCandidatePosterSrc(posterPath: string): string {
+  if (!posterPath.startsWith("http")) {
+    return `https://image.tmdb.org/t/p/w342${posterPath}`;
+  }
+  try {
+    const parsed = new URL(posterPath);
+    if (parsed.protocol === "https:" && /^img\d*\.doubanio\.com$/i.test(parsed.hostname)) {
+      return `/api/poster?url=${encodeURIComponent(posterPath)}`;
+    }
+  } catch {
+    // fall through
+  }
+  return posterPath;
 }
 
 export function CandidateCard({
@@ -108,11 +123,11 @@ export function CandidateCard({
   );
   return (
     <article className="candidate-card">
-      <Link className="candidate-poster" href={showHref(candidate.tmdbId, "search", storageId, candidate.mediaType, searchQuery)} aria-hidden tabIndex={-1}>
+      <Link prefetch={false} className="candidate-poster" href={showHref(candidate.tmdbId, "search", storageId, candidate.mediaType, searchQuery)} aria-hidden tabIndex={-1}>
         {candidate.posterPath ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={candidate.posterPath.startsWith("http") ? candidate.posterPath : `https://image.tmdb.org/t/p/w342${candidate.posterPath}`}
+            src={resolveCandidatePosterSrc(candidate.posterPath)}
             alt=""
             loading="lazy"
             referrerPolicy="no-referrer"
@@ -125,7 +140,7 @@ export function CandidateCard({
         <div className="candidate-title-row">
           <div>
             <h3 style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-              <Link href={showHref(candidate.tmdbId, "search", storageId, candidate.mediaType, searchQuery)}>{candidate.title}</Link>
+              <Link prefetch={false} href={showHref(candidate.tmdbId, "search", storageId, candidate.mediaType, searchQuery)}>{candidate.title}</Link>
               {candidate.source === "douban" ? (
                 <span className="candidate-source-badge" title="来源：豆瓣搜索兜底">豆瓣源</span>
               ) : null}

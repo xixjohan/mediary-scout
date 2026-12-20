@@ -74,7 +74,7 @@ function SidebarNav({
         </li>
         <li>
           <Link
-            prefetch={true}
+            prefetch={false}
             className={`nav-item ${active === "library" ? "is-active" : ""}`}
             href={`${basePath}?tab=library`}
           >
@@ -85,7 +85,7 @@ function SidebarNav({
         {visibility.chat ? (
           <li>
             <Link
-              prefetch={true}
+              prefetch={false}
               className={`nav-item ${active === "chat" ? "is-active" : ""}`}
               href={globalNavHref("/chat", activeStorageId)}
             >
@@ -97,7 +97,7 @@ function SidebarNav({
         {visibility.storage ? (
           <li>
             <Link
-              prefetch={true}
+              prefetch={false}
               className={`nav-item ${active === "storage" ? "is-active" : ""}`}
               href={globalNavHref("/storage", activeStorageId)}
             >
@@ -109,7 +109,7 @@ function SidebarNav({
         {visibility.medialib ? (
           <li>
             <Link
-              prefetch={true}
+              prefetch={false}
               className={`nav-item ${active === "medialib" ? "is-active" : ""}`}
               href={globalNavHref("/library", activeStorageId)}
             >
@@ -120,7 +120,7 @@ function SidebarNav({
         ) : null}
         <li>
           <Link
-            prefetch={true}
+            prefetch={false}
             className={`nav-item ${active === "notifications" ? "is-active" : ""}`}
             href={globalNavHref("/notifications", activeStorageId)}
           >
@@ -131,19 +131,19 @@ function SidebarNav({
         </li>
         <li className="nav-activity-item">
           <Link
-            prefetch={true}
+            prefetch={false}
             className={`nav-item ${active === "activity" ? "is-active" : ""}`}
             href={globalNavHref("/activity", activeStorageId)}
           >
             <Activity size={16} aria-hidden />
             活动
-            {!skeleton ? <ActivityNavBadge storageId={activeStorageId} /> : null}
+            {!skeleton ? <ActivityNavBadge storageId={activeStorageId} visibleWhen="mobile" /> : null}
           </Link>
         </li>
         {visibility.settings ? (
           <li className="nav-settings-item">
             <Link
-              prefetch={true}
+              prefetch={false}
               className={`nav-item ${active === "settings" ? "is-active" : ""}`}
               href={globalNavHref("/settings", activeStorageId)}
             >
@@ -179,16 +179,16 @@ function SidebarFooter({
         <div className="account-identity-skeleton" />
       )}
       <Link
-        prefetch={true}
+        prefetch={false}
         className={`nav-item nav-secondary ${active === "activity" ? "is-active" : ""}`}
         href={globalNavHref("/activity", activeStorageId)}
       >
         <Activity size={16} aria-hidden />
         活动
-        {!skeleton ? <ActivityNavBadge storageId={activeStorageId} /> : null}
+        {!skeleton ? <ActivityNavBadge storageId={activeStorageId} visibleWhen="desktop" /> : null}
       </Link>
       {visibility.settings ? (
-        <Link prefetch={true} className="health-card" href={globalNavHref("/settings", activeStorageId)} style={{ textDecoration: "none", color: "inherit" }}>
+        <Link prefetch={false} className="health-card" href={globalNavHref("/settings", activeStorageId)} style={{ textDecoration: "none", color: "inherit" }}>
           <span className="health-icon">
             <Settings size={16} aria-hidden />
           </span>

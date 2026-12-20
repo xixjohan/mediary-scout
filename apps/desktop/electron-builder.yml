@@ -8,7 +8,7 @@ electronVersion: 33.4.11
 
 directories:
   output: dist-app
-  buildResources: build
+  buildResources: assets
 
 afterPack: ./after-pack.js
 
@@ -53,13 +53,13 @@ npmRebuild: false
 
 mac:
   category: public.app-category.entertainment
-  icon: build/icon.icns
+  icon: assets/icon.icns
   target:
     - dmg
   hardenedRuntime: true
   gatekeeperAssess: false
-  entitlements: build/entitlements.mac.plist
-  entitlementsInherit: build/entitlements.mac.plist
+  entitlements: assets/entitlements.mac.plist
+  entitlementsInherit: assets/entitlements.mac.plist
   # v25: `notarize: true` runs notarytool and reads APPLE_ID,
   # APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID from the environment.
   notarize: true
@@ -67,7 +67,7 @@ mac:
 win:
   target:
     - nsis
-  icon: build/icon.ico
+  icon: assets/icon.ico
 
 nsis:
   oneClick: true

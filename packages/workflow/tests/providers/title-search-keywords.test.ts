@@ -109,4 +109,12 @@ describe("buildTitleSearchKeywords — 策略模式扩展（自定义关键词�
     expect(ladder[0]?.keyword).toBe("孤独摇滚 内嵌中字");
     expect(ladder[1]?.keyword).toBe("孤独摇滚 4K");
   });
+
+  it("同时指定季和集时，上限 4 条内仍为 originalTitle 或 alias 保留至少 1 个席位", () => {
+    const ladder = buildTitleSearchKeywords(title(), { seasonNumber: 1, episodeNumber: 5 });
+    expect(ladder).toHaveLength(4);
+    expect(ladder.some((e) => e.origin === "episode")).toBe(true);
+    expect(ladder.some((e) => e.origin === "originalTitle" || e.origin === "alias")).toBe(true);
+    expect(ladder.map((e) => e.keyword)).toContain("Bocchi the Rock!");
+  });
 });

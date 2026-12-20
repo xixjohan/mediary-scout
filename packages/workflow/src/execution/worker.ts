@@ -23,7 +23,19 @@ import { isTransientAcquisitionError } from "../acquisition-v2/transient-error.j
 import type { JevJudge } from "../providers/jev-judge.js";
 import { stagingFailureAuditEvents } from "../acquisition-v2/directory-lifecycle.js";
 import { hasTransferAttemptedOnThrow } from "../acquisition-v2/orchestrator.js";
-import { cooldownLogLine, overBudgetLogLine, patrolSkipKey, planPatrolScope } from "./patrol-scope.js";
+import {
+  patrolSkipKey,
+  type StoredSubscriptionPolicy,
+} from "./patrol-scope.js";
+import {
+  evaluatePatrolScope,
+  memoizeAccountContextResolver,
+  preloadSubscriptionPolicies,
+  recordPatrolNoCoverageOutcome,
+  shouldSkipByQualityCutoff,
+  syncSeasonMetadataSafe,
+  type PatrolScopeSummary,
+} from "./worker-patrol-helpers.js";
 import {
   describeAgentRunError,
   isLlmAuthError,
@@ -47,7 +59,7 @@ import {
 } from "./runner-v2.js";
 import { triggerPostIngestSyncIfSucceeded } from "../strm/pinpoint-ingest-sync.js";
 import type { MediaServerCoordinator } from "../mediaserver/coordinator.js";
-import { hasIncompleteEpisodeStates, syncSeasonAgainstMetadata } from "./season-sync.js";
+import { hasIncompleteEpisodeStates } from "./season-sync.js";
 import { isBrandStorageAuthError, maybeFreezeOnBrandAuthError } from "../storage/storage-auth-error.js";
 import { staleStartedBefore } from "./commands.js";
 import { userMessageDrive, type UserMessageScope } from "./user-requests.js";
@@ -60,13 +72,20 @@ import { queueReplaceRequest } from "./replace-request.js";
  * (when configured) so the 动漫 library shelf is a physically separate tree,
  * never intermixed with TV shows; everything else uses the default parent.
  */
+let warnedMissingAnimeParent = false;
 export function storageParentForTitle(
   title: { type: MediaType },
   storageParentDirectoryId: string | undefined,
   animeStorageParentDirectoryId: string | undefined,
 ): string | undefined {
-  if (title.type === "anime" && animeStorageParentDirectoryId !== undefined) {
-    return animeStorageParentDirectoryId;
+  if (title.type === "anime") {
+    if (animeStorageParentDirectoryId !== undefined) return animeStorageParentDirectoryId;
+    if (!warnedMissingAnimeParent && storageParentDirectoryId !== undefined) {
+      warnedMissingAnimeParent = true;
+      console.warn(
+        "[worker] animeStorageParentDirectoryId 未配置，动漫目录临时回退至 TV 目录；请在设置中指定独立动漫目录以避免分类混放",
+      );
+    }
   }
   return storageParentDirectoryId;
 }
@@ -333,6 +352,8 @@ export type ScheduledType3Outcome =
       errorMessage: string;
     };
 
+export type { PatrolScopeSummary };
+
 /**
  * Unattended Type 3 sweep: one reservation-guarded monitoring run per active
  * tracked season. One season's failure never blocks the rest, and a failed
@@ -380,6 +401,8 @@ export async function runScheduledType3Monitoring(input: {
   configuredMaxMonitoredSeasons?: number | string | null;
   /** 批次 5：每日巡检次数，用于超限提示里的成本估算。不给就不编估算。 */
   patrolsPerDay?: number;
+  /** 可选回调：向调用方回传本次巡检作用域/成本门汇总，便于持久化诊断信息。 */
+  onScopeDecision?: (summary: PatrolScopeSummary) => void;
 }): Promise<ScheduledType3Outcome[]> {
   const now = input.now ?? (() => new Date().toISOString());
   // Cross-account: patrol EVERY user's tracked shows, each under its owner's creds.
@@ -470,38 +493,28 @@ export async function runScheduledType3Monitoring(input: {
     console.log(`[patrol] drive ${drive} is frozen (login expired): skipped ${count} item(s) until it is re-bound`);
   }
 
-  // 批次 5 成本门（plan §4.1）：监控季数上限 + 每部作品的冷却期。此前两个护栏都是
-  // 只有测试没有调用方的纯函数——写好了没人接等于没有。这里接上，并保持三条性质：
-  //   ① 没配策略的作品照常巡检（策略层是 opt-in 过滤器，不是闸门）；
-  //   ② 超限仍巡检上限内的部分，只是明确告知（全部跳过会让每个人的订阅一起停）；
-  //   ③ 跳过必留日志——默默跳过等于订阅凭空停摆。
-  const scopeDecision = await planPatrolScope({
-    candidates: patrolStates.map((state) => ({
-      accountId: state.accountId,
-      titleKey: state.title.id,
-      titleName: state.title.title,
-    })),
-    lookupPolicy: async (candidate) =>
-      input.repository.getSubscriptionPolicy({
-        accountId: candidate.accountId,
-        titleKey: candidate.titleKey,
-      }),
-    ...(input.configuredMaxMonitoredSeasons === undefined
-      ? {}
-      : { configuredMaxSeasons: input.configuredMaxMonitoredSeasons }),
-    ...(input.patrolsPerDay === undefined ? {} : { searchesPerDay: input.patrolsPerDay }),
+  // 预加载每个账号的策略，消除 planPatrolScope 循环内的 N+1 getSubscriptionPolicy 查询。
+  const preloadedPolicies = await preloadSubscriptionPolicies(input.repository, patrolStates);
+  const skippedKeys = await evaluatePatrolScope({
+    repository: input.repository,
+    patrolStates,
+    preloadedPolicies,
+    configuredMaxMonitoredSeasons: input.configuredMaxMonitoredSeasons,
+    patrolsPerDay: input.patrolsPerDay,
+    frozenDriveCount: skippedOnFrozen.size,
     now: now(),
+    onScopeDecision: input.onScopeDecision,
   });
-  const budgetLine = overBudgetLogLine(scopeDecision);
-  if (budgetLine !== null) console.log(budgetLine);
-  const coolingLine = cooldownLogLine(scopeDecision.skipped);
-  if (coolingLine !== null) console.log(coolingLine);
-  // 键是 (account, title)，不是 title：标题跨账号共享（同一部剧两个用户都订），
-  // 只按 title 过滤会让一家的冷却静默停掉另一家的订阅。
-  const cooledOff = new Set(scopeDecision.skipped.map((entry) => patrolSkipKey(entry)));
   patrolStates = patrolStates.filter(
-    (state) => !cooledOff.has(patrolSkipKey({ accountId: state.accountId, titleKey: state.title.id })),
+    (state) => !skippedKeys.has(patrolSkipKey({ accountId: state.accountId, titleKey: state.title.id })),
   );
+
+  // 在单次巡检内按 (accountId, connectedStorageId) 记忆化 resolveAccountContext。
+  const memoizedResolveAccountContext = memoizeAccountContextResolver(input.resolveAccountContext);
+  const patrolInput: ScheduledType3Input =
+    memoizedResolveAccountContext === undefined
+      ? input
+      : { ...input, resolveAccountContext: memoizedResolveAccountContext };
 
   // One drive at a time, several drives side by side (see runKeyedPool). The key
   // is the drive the run will actually land on: a state with no bound drive runs
@@ -526,7 +539,13 @@ export async function runScheduledType3Monitoring(input: {
   const perState = await runKeyedPool(
     patrolStates,
     { concurrency, keyOf: (state) => keyByState.get(state)! },
-    (state) => patrolTrackedState({ input, state, now }),
+    (state) =>
+      patrolTrackedState({
+        input: patrolInput,
+        state,
+        policy: preloadedPolicies.get(patrolSkipKey({ accountId: state.accountId, titleKey: state.title.id })) ?? null,
+        now,
+      }),
   );
   return perState.filter((outcome): outcome is ScheduledType3Outcome => outcome !== null);
 }
@@ -664,32 +683,15 @@ async function syncManualType3Season(input: QueuedType3SyncInput): Promise<{ sea
 
 async function syncQueuedType3Season(input: QueuedType3SyncInput): Promise<{ season: TrackedSeason; episodes: EpisodeState[] }> {
   if (input.userTriggered) return syncManualType3Season(input);
-  let season = input.claimed.season;
-  let episodes = input.claimed.episodes;
-  if (!input.request.syncSeasonMetadata) return { season, episodes };
-
-  try {
-    const meta = await input.request.syncSeasonMetadata({
-      tmdbId: input.claimed.title.tmdbId,
-      seasonNumber: season.seasonNumber,
-      accountId: input.claimed.accountId,
-    });
-    if (meta) {
-      const synced = syncSeasonAgainstMetadata({
-        season,
-        episodes,
-        latestAiredEpisode: meta.latestAiredEpisode,
-        totalEpisodes: meta.totalEpisodes,
-      });
-      season = synced.season;
-      episodes = synced.episodes;
-    }
-  } catch (error) {
-    console.warn(
-      `[manual-search] metadata sync failed tmdbId=${input.claimed.title.tmdbId} season=${season.seasonNumber}: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  return { season, episodes };
+  return syncSeasonMetadataSafe({
+    syncSeasonMetadata: input.request.syncSeasonMetadata,
+    tmdbId: input.claimed.title.tmdbId,
+    seasonNumber: input.claimed.season.seasonNumber,
+    accountId: input.claimed.accountId,
+    season: input.claimed.season,
+    episodes: input.claimed.episodes,
+    logPrefix: "[manual-search]",
+  });
 }
 
 type QueuedType3SeasonInput = {
@@ -783,9 +785,10 @@ async function runQueuedType3Season(input: QueuedType3SeasonInput): Promise<Work
 async function patrolTrackedState(args: {
   input: ScheduledType3Input;
   state: Awaited<ReturnType<WorkflowRepository["listAllTrackedSeasonStates"]>>[number];
+  policy: StoredSubscriptionPolicy | null;
   now: () => string;
 }): Promise<ScheduledType3Outcome | null> {
-  const { input, state, now } = args;
+  const { input, state, policy, now } = args;
   {
     const deps = await resolveWorkerDeps(
       input.resolveAccountContext,
@@ -806,30 +809,19 @@ async function patrolTrackedState(args: {
 
     // sync_all equivalent: refresh aired/total from TMDB so episodes that aired
     // after tracking began surface as real gaps this sweep can acquire.
-    let season = state.season;
-    let episodes = state.episodes;
-    if (input.syncSeasonMetadata) {
-      try {
-        const meta = await input.syncSeasonMetadata({
-          tmdbId: state.title.tmdbId,
-          seasonNumber: state.season.seasonNumber,
-          accountId: state.accountId,
-        });
-        if (meta) {
-          const synced = syncSeasonAgainstMetadata({
-            season,
-            episodes,
-            latestAiredEpisode: meta.latestAiredEpisode,
-            totalEpisodes: meta.totalEpisodes,
-          });
-          season = synced.season;
-          episodes = synced.episodes;
-        }
-      } catch (error) {
-        console.warn(
-          `[patrol] metadata sync failed tmdbId=${state.title.tmdbId} season=${state.season.seasonNumber}: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
+    const { season, episodes } = await syncSeasonMetadataSafe({
+      syncSeasonMetadata: input.syncSeasonMetadata,
+      tmdbId: state.title.tmdbId,
+      seasonNumber: state.season.seasonNumber,
+      accountId: state.accountId,
+      season: state.season,
+      episodes: state.episodes,
+      logPrefix: "[patrol]",
+    });
+
+    // 画质截止线保护（仅当策略显式配置且不允许洗版、且所有已播集已入库时跳过重复升级探测）
+    if (shouldSkipByQualityCutoff(policy, season, episodes)) {
+      return null;
     }
 
     const workflowRunId = input.createWorkflowRunId?.() ?? crypto.randomUUID();
@@ -959,6 +951,15 @@ async function patrolTrackedState(args: {
           console.log(`[patrol] cooldown watermark for ${state.title.title} moved to ${takenAt}`);
         }
       }
+      await recordPatrolNoCoverageOutcome({
+        repository: input.repository,
+        accountId: state.accountId,
+        seasonId: season.id,
+        connectedStorageId: state.connectedStorageId,
+        status: result.status,
+        latestAiredEpisode: season.latestAiredEpisode,
+        now: now(),
+      });
       return {
         trackedSeasonId: state.season.id,
         status: "ran",

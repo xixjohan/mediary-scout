@@ -437,11 +437,12 @@ export async function runAcquisitionAgent(
           movie: request.movie ?? false,
         });
         if (fallback.success) {
+          const coverage = await request.sandbox.finish();
           return {
-            text: `[Deterministic Fallback] 上游 AI 网关 503 异常，已自动切换规则降级完成获取：${fallback.candidateTitle ?? ""}`,
+            text: `[Deterministic Fallback] 上游 AI 网关 503 异常，已自动切换规则降级${coverage.coverageMet ? "完成获取" : "（未完全覆盖）"}：${fallback.candidateTitle ?? ""}`,
             steps: 1,
-            coverage: await request.sandbox.finish(),
-            stopReason: "coverage_met",
+            coverage,
+            stopReason: coverage.coverageMet ? "coverage_met" : "candidate_exhausted",
             diagnosticEvents,
           };
         }
@@ -449,7 +450,7 @@ export async function runAcquisitionAgent(
       }
     } else if (isContentBlockedError(error)) {
       const cleanSystem = `${CONTENT_SAFETY_PREAMBLE}\nExecute media acquisition with tools.`;
-      const cleanPrompt = sanitizePromptText(request.prompt).slice(0, 300);
+      const cleanPrompt = sanitizePromptText(request.prompt).slice(0, 8000);
       try {
         result = await generateAgentTurn(cleanSystem, cleanPrompt, tools, maxSteps);
       } catch (blockedRetryError) {
@@ -457,11 +458,12 @@ export async function runAcquisitionAgent(
           movie: request.movie ?? false,
         });
         if (fallback.success) {
+          const coverage = await request.sandbox.finish();
           return {
-            text: `[Deterministic Fallback] 上游 AI 内容审查阻断，已自动切换规则降级完成获取：${fallback.candidateTitle ?? ""}`,
+            text: `[Deterministic Fallback] 上游 AI 内容审查阻断，已自动切换规则降级${coverage.coverageMet ? "完成获取" : "（未完全覆盖）"}：${fallback.candidateTitle ?? ""}`,
             steps: 1,
-            coverage: await request.sandbox.finish(),
-            stopReason: "coverage_met",
+            coverage,
+            stopReason: coverage.coverageMet ? "coverage_met" : "candidate_exhausted",
             diagnosticEvents,
           };
         }
@@ -494,11 +496,12 @@ export async function runAcquisitionAgent(
         movie: request.movie ?? false,
       });
       if (fallback.success) {
+        const coverage = await request.sandbox.finish();
         return {
-          text: `[Deterministic Fallback] 智能体回答被模型内容审查切断，已自动通过确定性规则完成优质资源转存：${fallback.candidateTitle ?? ""}`,
+          text: `[Deterministic Fallback] 智能体回答被模型内容审查切断，已自动通过确定性规则${coverage.coverageMet ? "完成优质资源转存" : "执行转存（未完全覆盖）"}：${fallback.candidateTitle ?? ""}`,
           steps,
-          coverage: await request.sandbox.finish(),
-          stopReason: "coverage_met",
+          coverage,
+          stopReason: coverage.coverageMet ? "coverage_met" : "candidate_exhausted",
           diagnosticEvents,
         };
       }
@@ -535,24 +538,36 @@ export async function runAcquisitionAgent(
       const recoveryTools = Object.fromEntries(
         Object.entries(tools).filter(([name]) => recoveryToolNames.has(name)),
       ) as ToolSet;
-      const recoveryResult = await generateAgentTurn(
-        `${request.system}\n\n【恢复】上一次回答被模型内容过滤中断。请从当前 sandbox 的真实状态继续：只使用当前状态完成观察、整理、核对、markObtained 和 finish；不要重新搜索或重复转存。若没有可用落盘，按证据如实收尾。`,
-        `${request.prompt}\n\nContinue the interrupted acquisition from the current sandbox state and reach an honest terminal action. Read the relevant skill section first. Do not search or transfer again; use only the current sandbox evidence and the recovery tools to finish the original task.`,
-        recoveryTools,
-        remainingSteps,
-      );
-      result = recoveryResult;
-      steps += Math.max(
-        recoveryResult.steps?.length ?? 0,
-        recoveryResult.finishReason === "content-filter" ? 1 : 0,
-      );
-      const recoveryTokens = recoveryResult.totalUsage?.totalTokens;
-      if (typeof recoveryTokens === "number") {
-        totalUsageTokens = (totalUsageTokens ?? 0) + recoveryTokens;
-      }
-      const recoveryPeak = peakInputTokensOf(recoveryResult);
-      if (typeof recoveryPeak === "number") {
-        peakInputTokens = Math.max(peakInputTokens ?? 0, recoveryPeak);
+      try {
+        const recoverySystem = injectSafetyPreamble(sanitizePromptText(request.system));
+        const recoveryResult = await generateAgentTurn(
+          `${recoverySystem}\n\n【恢复】上一次回答被模型内容过滤中断。请从当前 sandbox 的真实状态继续：只使用当前状态完成观察、整理、核对、markObtained 和 finish；不要重新搜索或重复转存。若没有可用落盘，按证据如实收尾。`,
+          `${sanitizedPrompt}\n\nContinue the interrupted acquisition from the current sandbox state and reach an honest terminal action. Read the relevant skill section first. Do not search or transfer again; use only the current sandbox evidence and the recovery tools to finish the original task.`,
+          recoveryTools,
+          remainingSteps,
+        );
+        result = recoveryResult;
+        steps += Math.max(
+          recoveryResult.steps?.length ?? 0,
+          recoveryResult.finishReason === "content-filter" ? 1 : 0,
+        );
+        const recoveryTokens = recoveryResult.totalUsage?.totalTokens;
+        if (typeof recoveryTokens === "number") {
+          totalUsageTokens = (totalUsageTokens ?? 0) + recoveryTokens;
+        }
+        const recoveryPeak = peakInputTokensOf(recoveryResult);
+        if (typeof recoveryPeak === "number") {
+          peakInputTokens = Math.max(peakInputTokens ?? 0, recoveryPeak);
+        }
+      } catch (recoveryError) {
+        console.warn("[agent] content-filter recovery turn failed:", recoveryError);
+        return {
+          text: "",
+          steps,
+          coverage: await request.sandbox.finish(),
+          stopReason: "model_error",
+          ...(diagnosticEvents.length > 0 ? { diagnosticEvents } : {}),
+        };
       }
     }
   }

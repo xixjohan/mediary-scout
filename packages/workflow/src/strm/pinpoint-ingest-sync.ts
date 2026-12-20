@@ -5,6 +5,7 @@ import type { StorageExecutor } from "../domain/ports.js";
 import type { MediaTitle } from "../domain/domain.js";
 import { ensureMediaLibraryDirectory, mediaLibraryFolderName } from "../domain/media-library-folder.js";
 import { buildPlayUrl, safeStem, writeStrmFile } from "./strm-writer.js";
+import { buildExcludeRegex, disambiguateStrmStem, resolveStrmRelativePath } from "./strm-scanner.js";
 import { resolveEffectiveStrmBaseUrl } from "./base-url-replacer.js";
 import type { StrmTask } from "./strm-types.js";
 import { resolveStrmOutputPath } from "./output-path.js";
@@ -152,32 +153,54 @@ async function writeStrmFilesForTask(
       .filter(Boolean),
   );
   const minBytes = task.minFileSizeMb > 0 ? task.minFileSizeMb * 1024 * 1024 : 0;
-  const excludeRegex = task.excludeKeywords?.trim()
-    ? new RegExp(task.excludeKeywords.trim(), "i")
-    : null;
+  const excludeRegex = buildExcludeRegex(task.excludeKeywords);
+
+  const includedFiles = files.filter((file) =>
+    shouldIncludeFile(file, allowedExts, minBytes, excludeRegex),
+  );
+
+  // 使用与 StrmScanner 完全一致的规范化路径与去重逻辑，避免入库联动与定期扫描相互删建。
+  const baseResolved = includedFiles.map((file) =>
+    resolveStrmRelativePath(file.name, file.subPath, { isDirectoryPath: true }),
+  );
+  const counts = new Map<string, number>();
+  for (const r of baseResolved) {
+    const key = r.relStrmPath.toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
 
   const generatedPaths: string[] = [];
   const relativeSubPaths: string[] = [];
+  const used = new Set<string>();
 
-  for (const file of files) {
-    if (!shouldIncludeFile(file, allowedExts, minBytes, excludeRegex)) continue;
+  for (let i = 0; i < includedFiles.length; i++) {
+    const file = includedFiles[i]!;
+    let resolved = baseResolved[i]!;
+    if ((counts.get(resolved.relStrmPath.toLowerCase()) ?? 1) > 1) {
+      let stem = disambiguateStrmStem(resolved.stem, file.name);
+      resolved = resolveStrmRelativePath(file.name, file.subPath, {
+        isDirectoryPath: true,
+        stemOverride: stem,
+      });
+      if (used.has(resolved.relStrmPath.toLowerCase())) {
+        stem = safeStem(`${stem} [${safeStem(file.id)}]`);
+        resolved = resolveStrmRelativePath(file.name, file.subPath, {
+          isDirectoryPath: true,
+          stemOverride: stem,
+        });
+      }
+    }
+    used.add(resolved.relStrmPath.toLowerCase());
 
-    const fileStem = path.parse(file.name).name;
-    const stem = safeStem(fileStem);
-    const strmFileName = `${stem}.strm`;
-    const targetDir = file.subPath
-      ? path.join(outputDir, file.subPath)
+    const targetDir = resolved.safeSegments.length > 0
+      ? path.join(outputDir, ...resolved.safeSegments)
       : outputDir;
-    const targetFilePath = path.join(targetDir, strmFileName);
+    const targetFilePath = path.join(targetDir, resolved.strmFileName);
     const playUrl = buildPlayUrl(baseUrl, task.id, file.id, file.name, { sign: true });
 
     await writeStrmFile({ targetFilePath, playUrl });
     generatedPaths.push(targetFilePath);
-
-    const rel = file.subPath
-      ? path.posix.join(file.subPath.replace(/\\/g, "/"), strmFileName)
-      : strmFileName;
-    relativeSubPaths.push(rel);
+    relativeSubPaths.push(resolved.relStrmPath);
   }
   return { generatedPaths, relativeSubPaths };
 }

@@ -81,7 +81,7 @@ export type OrganizePlan =
  * wrong season.
  */
 export function seasonNumberFromEpisodeCode(episodeCode: string): number | null {
-  const match = /^S(\d{1,2})E\d{1,4}$/.exec(episodeCode);
+  const match = /^S(\d{1,2})E\d{1,4}(?:-?E\d{1,4})?$/.exec(episodeCode);
   return match?.[1] === undefined ? null : Number(match[1]);
 }
 
@@ -134,18 +134,18 @@ export function planOrganizeMoves(input: {
     const seasonNumber = resolved.seasonNumber;
     const finalEpisodeCode = resolved.episodeCode;
 
-    const clash = seen.get(episodeCode);
+    const clash = seen.get(finalEpisodeCode);
     if (clash !== undefined) {
       unresolved.push({
         fileId: file.fileId,
         fileName: file.fileName,
         reason: "duplicate_episode_code",
         suggestedSeasonNumber: seasonNumber,
-        suggestedEpisodeCode: episodeCode,
+        suggestedEpisodeCode: finalEpisodeCode,
       });
       continue;
     }
-    seen.set(episodeCode, file.fileId);
+    seen.set(finalEpisodeCode, file.fileId);
 
     moves.push({
       fileId: file.fileId,
@@ -241,7 +241,7 @@ function resolveOrganizeSeason(input: {
 }):
   | { kind: "ok"; seasonNumber: number; episodeCode: string }
   | { kind: "ambiguous"; suggestedSeasonNumber?: number } {
-  const episodeNumberMatch = /^S\d{1,2}E(\d{1,4})$/.exec(input.episodeCode);
+  const episodeNumberMatch = /^S\d{1,2}E(\d{1,4}(?:-?E\d{1,4})?)$/.exec(input.episodeCode);
   const episodeNumber = episodeNumberMatch?.[1];
   if (episodeNumber === undefined) {
     // Not a shape we understand; refuse rather than guess.

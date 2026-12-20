@@ -29,6 +29,8 @@ import { useAuth } from "../../auth/hooks/use-auth";
 export interface OrganizeReviewFile {
   fileId: string;
   fileName: string;
+  fromFileName?: string;
+  toFileName?: string;
   episodeCode?: string;
   seasonNumber?: number;
   reason?: string;
@@ -158,7 +160,15 @@ export function OrganizePanel({ tmdbId, seasonNumber }: OrganizePanelProps) {
           <ul className="title-organize-list">
             {state.moves.map((move) => (
               <li key={move.fileId} className="title-organize-item">
-                <span className="title-organize-item-title">{move.fileName}</span>
+                {move.fromFileName && move.toFileName && move.fromFileName !== move.toFileName ? (
+                  <span className="title-organize-item-title">
+                    <span className="title-organize-item-from">{move.fromFileName}</span>
+                    {" → "}
+                    <span className="title-organize-item-to">{move.toFileName}</span>
+                  </span>
+                ) : (
+                  <span className="title-organize-item-title">{move.fileName}</span>
+                )}
                 <span className="title-organize-item-meta">
                   {move.episodeCode ?? "—"}
                   {move.seasonNumber === undefined ? "" : ` · 第 ${move.seasonNumber} 季`}
@@ -172,6 +182,11 @@ export function OrganizePanel({ tmdbId, seasonNumber }: OrganizePanelProps) {
       {state.kind === "manual_review" ? (
         <div className="title-organize-review">
           <p className="title-organize-copy">{state.copy}</p>
+          <p className="title-organize-guidance">
+            {state.unresolved.length > 0
+              ? "未自动移动任何文件。请在网盘中按建议补充或修正标准季集号（如 S01E01），并确认对应季目录与重复文件后，重新点击“整理此目录”。"
+              : "未执行自动改动。请确认该网盘目录已包含视频文件（或位于正确的 Season XX / staging 目录），必要时检查文件扩展名后再点击“整理此目录”。"}
+          </p>
           {state.unresolved.length > 0 ? (
             <>
               <h3 className="title-organize-subhead">需要你确认</h3>

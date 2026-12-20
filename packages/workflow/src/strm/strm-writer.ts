@@ -163,7 +163,59 @@ export interface WriteStrmFileInput {
 }
 
 /**
- * 写入单个 .strm 文件。
+ * 判断现有 `.strm` 内容中的签名播放 URL 是否需要重写。
+ *
+ * 返回 `true`（需要重写）的情形：
+ * 1. 现有内容不是合法 URL；
+ * 2. 协议/主机/端口或路径（含 taskId / fileId / 子路径）与目标不一致；
+ * 3. 目标带有 `name` 参数且现有 URL 的 `name` 不一致；
+ * 4. 缺少 `token` 或 `exp`；
+ * 5. `exp` 剩余有效期小于 `minRemainingSeconds`。
+ *
+ * 返回 `false` 时表示端点与参数一致且签名仍在充足有效期内，可跳过写入以避免写放大。
+ */
+export function shouldRewriteSignedPlayUrl(
+  existingContent: string,
+  targetBaseAndPath: string,
+  minRemainingSeconds: number,
+  nowEpochSeconds?: number,
+): boolean {
+  const trimmed = existingContent.trim();
+  if (!trimmed) return true;
+
+  let existingUrl: URL;
+  let targetUrl: URL;
+  try {
+    existingUrl = new URL(trimmed);
+    targetUrl = new URL(targetBaseAndPath.trim());
+  } catch {
+    return true;
+  }
+
+  if (existingUrl.origin !== targetUrl.origin) return true;
+  if (existingUrl.pathname !== targetUrl.pathname) return true;
+
+  const targetName = targetUrl.searchParams.get("name");
+  if (targetName !== null && existingUrl.searchParams.get("name") !== targetName) {
+    return true;
+  }
+
+  const token = existingUrl.searchParams.get("token");
+  const expRaw = existingUrl.searchParams.get("exp");
+  if (!token || !expRaw) return true;
+
+  const exp = Number(expRaw);
+  if (!Number.isFinite(exp)) return true;
+
+  const now = nowEpochSeconds ?? Math.floor(Date.now() / 1000);
+  if (exp - now < minRemainingSeconds) return true;
+
+  return false;
+}
+
+/**
+ * 原子写入单个 .strm 文件（先写同目录临时文件，再 rename 替换），
+ * 防止并发读取方观察到空文件或截断内容。
  */
 export async function writeStrmFile(input: WriteStrmFileInput): Promise<void> {
   const dir = path.dirname(input.targetFilePath);
@@ -173,22 +225,47 @@ export async function writeStrmFile(input: WriteStrmFileInput): Promise<void> {
 
   // 保证单行 URL 写入并带标准换行符
   const content = `${input.playUrl.trim()}\n`;
-  await fs.promises.writeFile(input.targetFilePath, content, "utf8");
+  const tmpName = `.${path.basename(input.targetFilePath)}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  const tmpPath = path.join(dir, tmpName);
+  try {
+    await fs.promises.writeFile(tmpPath, content, "utf8");
+    await fs.promises.rename(tmpPath, input.targetFilePath);
+  } catch (err) {
+    await fs.promises.unlink(tmpPath).catch(() => {});
+    throw err;
+  }
 }
 
 /**
  * 安全删除指定 .strm 文件，若其所在父目录为空则递归清理空目录。
+ * 当传入 `stopRootDir` 时，清理严格止步于 `stopRootDir` 内部，绝不删除
+ * `stopRootDir` 本身或其任何祖先目录。
  */
-export async function removeStrmFile(targetFilePath: string, cleanupEmptyDir = true): Promise<boolean> {
+export async function removeStrmFile(
+  targetFilePath: string,
+  cleanupEmptyDir = true,
+  stopRootDir?: string,
+): Promise<boolean> {
   if (!fs.existsSync(targetFilePath)) {
     return false;
   }
   await fs.promises.unlink(targetFilePath);
 
   if (cleanupEmptyDir) {
-    let dir = path.dirname(targetFilePath);
+    const resolvedStop = stopRootDir ? path.resolve(stopRootDir) : null;
+    const stopPrefix = resolvedStop
+      ? resolvedStop.endsWith(path.sep)
+        ? resolvedStop
+        : `${resolvedStop}${path.sep}`
+      : null;
+    let dir = path.resolve(path.dirname(targetFilePath));
     try {
       while (dir && dir !== path.dirname(dir)) {
+        if (resolvedStop && stopPrefix) {
+          if (dir === resolvedStop || !dir.startsWith(stopPrefix)) {
+            break;
+          }
+        }
         const files = await fs.promises.readdir(dir);
         if (files.length === 0) {
           await fs.promises.rmdir(dir);

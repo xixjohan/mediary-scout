@@ -23,6 +23,7 @@ export function LibraryItemModal({ itemId, onClose, onRefresh }: LibraryItemModa
   const { can } = useAuth();
   const [data, setData] = useState<{ item: LibraryMediaItem; seasons: SeasonWithEpisodes[] } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const [selectedSeasonIndex, setSelectedSeasonIndex] = useState(0);
   const [selectedMovieEpisodeId, setSelectedMovieEpisodeId] = useState<string>("");
   const [editingMetadata, setEditingMetadata] = useState(false);
@@ -59,26 +60,45 @@ export function LibraryItemModal({ itemId, onClose, onRefresh }: LibraryItemModa
     void fetch(streamUrl, { method: "HEAD", cache: "no-store" }).catch(() => {});
   }, []);
 
-  const fetchDetails = async () => {
+  const activeRequestIdRef = useRef(0);
+
+  const fetchDetails = useCallback(async () => {
+    const requestId = ++activeRequestIdRef.current;
     try {
       setLoading(true);
-      const res = await fetch(`/api/library/items/${itemId}`);
-      if (!res.ok) throw new Error("获取影视详情失败");
+      setDetailError(null);
+      const res = await fetch(`/api/library/items/${itemId}`, { cache: "no-store" });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error || `获取影视详情失败 (HTTP ${res.status})`);
+      }
       const json = await res.json();
+      if (requestId !== activeRequestIdRef.current) return;
       setData(json);
       if (json.item?.mediaType === "movie" && json.seasons?.[0]?.episodes?.[0]) {
         setSelectedMovieEpisodeId(json.seasons[0].episodes[0].id);
+      } else {
+        setSelectedMovieEpisodeId("");
       }
     } catch (err) {
+      if (requestId !== activeRequestIdRef.current) return;
+      setDetailError(err instanceof Error ? err.message : "获取影视详情失败");
       console.error(err);
     } finally {
-      setLoading(false);
+      if (requestId === activeRequestIdRef.current) {
+        setLoading(false);
+      }
     }
-  };
+  }, [itemId]);
 
   useEffect(() => {
+    setSelectedSeasonIndex(0);
+    setSelectedMovieEpisodeId("");
+    setData(null);
+    setDetailError(null);
+    setPlayError(null);
     void fetchDetails();
-  }, [itemId]);
+  }, [itemId, fetchDetails]);
 
   // 预热当前可见季的首集（电影则是默认版本），把直链解析成本移出「点击播放」这一刻。
   useEffect(() => {
@@ -128,9 +148,47 @@ export function LibraryItemModal({ itemId, onClose, onRefresh }: LibraryItemModa
           justifyContent: "center",
           zIndex: 9999,
           backdropFilter: "blur(6px)",
+          padding: "1rem",
         }}
       >
-        <div style={{ color: "var(--accent, #22c55e)", fontSize: "1rem" }}>正在加载影视数据...</div>
+        {detailError ? (
+          <div
+            style={{
+              background: "var(--bg-surface, #18181b)",
+              border: "1px solid rgba(239, 68, 68, 0.35)",
+              borderRadius: "12px",
+              padding: "1.5rem 2rem",
+              maxWidth: "420px",
+              width: "100%",
+              textAlign: "center",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: "0.9rem",
+            }}
+          >
+            <AlertCircle size={28} style={{ color: "#ef4444" }} />
+            <div style={{ color: "#f87171", fontSize: "0.95rem", lineHeight: 1.5 }}>{detailError}</div>
+            <div style={{ display: "flex", gap: "0.6rem" }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => void fetchDetails()}
+              >
+                重试
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={onClose}
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div style={{ color: "var(--accent, #22c55e)", fontSize: "1rem" }}>正在加载影视数据...</div>
+        )}
       </div>,
       document.body
     );

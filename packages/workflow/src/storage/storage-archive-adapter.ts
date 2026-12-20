@@ -9,11 +9,30 @@ export interface ArchiveItemInput {
 }
 
 export interface StorageArchiveAdapterOptions {
-  storage: Pick<StorageExecutor, "createDirectory" | "listChildDirectories" | "moveFiles" | "renameFile">;
+  storage: Pick<StorageExecutor, "createDirectory" | "listChildDirectories" | "moveFiles" | "renameFile"> & {
+    listTree?: StorageExecutor["listTree"];
+    listVideoFiles?: StorageExecutor["listVideoFiles"];
+    renameDirectory?: (input: { directoryId: string; fileId: string; newName: string }) => Promise<void>;
+  };
   /** Root CID (e.g. "Mediary Scout" root folder ID). If absent, category parent can be used as fallback */
   rootCid?: string | null;
   /** Name of the archive root folder. Defaults to "Archive". */
   archiveRootName?: string;
+}
+
+function formatArchiveTimestamp(now = new Date()): string {
+  const iso = now.toISOString();
+  const date = iso.slice(0, 10).replace(/-/g, "");
+  const time = iso.slice(11, 19).replace(/:/g, "");
+  return `${date}-${time}`;
+}
+
+function buildArchiveCollisionName(name: string, isFolder: boolean | undefined, timestamp: string, counter: number): string {
+  const suffix = counter > 0 ? `archive-${timestamp}-${counter}` : `archive-${timestamp}`;
+  const dotIndex = name.lastIndexOf(".");
+  return dotIndex > 0 && !isFolder
+    ? `${name.slice(0, dotIndex)} (${suffix})${name.slice(dotIndex)}`
+    : `${name} (${suffix})`;
 }
 
 /**
@@ -132,6 +151,75 @@ export class StorageArchiveAdapter {
     return createdId;
   }
 
+  private async listExistingArchiveNames(directoryId: string): Promise<Set<string>> {
+    const existingNames = new Set<string>();
+    try {
+      const existingDirs = await this.storage.listChildDirectories(directoryId);
+      for (const d of existingDirs) {
+        existingNames.add(d.name.toLowerCase());
+      }
+    } catch {
+      // Best-effort check; continue if listing fails
+    }
+
+    if (typeof this.storage.listTree === "function") {
+      try {
+        const tree = await this.storage.listTree({ directoryId });
+        for (const file of tree) {
+          if (!file.path.includes("/")) {
+            existingNames.add(file.path.trim().toLowerCase());
+          }
+        }
+      } catch {
+        // Best-effort check; continue if listing fails
+      }
+    } else if (typeof this.storage.listVideoFiles === "function") {
+      try {
+        const files = await this.storage.listVideoFiles(directoryId);
+        for (const f of files) {
+          existingNames.add(f.name.trim().toLowerCase());
+        }
+      } catch {
+        // Best-effort check; continue if listing fails
+      }
+    }
+    return existingNames;
+  }
+
+  private async renameForArchiveCollision(
+    item: ArchiveItemInput,
+    sourceDirectoryId: string,
+    existingNames: Set<string>,
+    timestamp: string,
+  ): Promise<string> {
+    let counter = 0;
+    let newName = buildArchiveCollisionName(item.name, item.isFolder, timestamp, counter);
+    while (existingNames.has(newName.toLowerCase())) {
+      counter += 1;
+      newName = buildArchiveCollisionName(item.name, item.isFolder, timestamp, counter);
+    }
+
+    try {
+      if (item.isFolder === true && typeof this.storage.renameDirectory === "function") {
+        await this.storage.renameDirectory({
+          directoryId: sourceDirectoryId,
+          fileId: item.id,
+          newName,
+        });
+      } else {
+        await this.storage.renameFile({
+          directoryId: sourceDirectoryId,
+          fileId: item.id,
+          newName,
+        });
+      }
+      return newName;
+    } catch {
+      // If rename fails, try moving anyway
+      return item.name;
+    }
+  }
+
   /**
    * Safely moves redundant items (files or wrapper folders) to the target archive folder.
    * If collision occurs, renames before moving.
@@ -145,43 +233,21 @@ export class StorageArchiveAdapter {
       return { archivedCount: 0, archivedIds: [] };
     }
 
-    // Check existing child items in target to avoid name collision
-    let existingNames = new Set<string>();
-    try {
-      const existingDirs = await this.storage.listChildDirectories(input.targetArchiveDirectoryId);
-      for (const d of existingDirs) {
-        existingNames.add(d.name.toLowerCase());
-      }
-    } catch {
-      // Best-effort check; continue if listing fails
-    }
-
+    // Check existing child items (directories AND sibling files) in target to avoid name collision
+    const existingNames = await this.listExistingArchiveNames(input.targetArchiveDirectoryId);
     const fileIdsToMove: string[] = [];
     const archivedIds: string[] = [];
+    const timestamp = formatArchiveTimestamp();
 
     for (const item of input.items) {
       if (!item.id) continue;
 
-      // Handle collision by renaming if same name already exists in target
-      if (existingNames.has(item.name.toLowerCase()) && input.sourceDirectoryId) {
-        const dotIndex = item.name.lastIndexOf(".");
-        const timestamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-        const newName =
-          dotIndex > 0 && !item.isFolder
-            ? `${item.name.slice(0, dotIndex)} (archive-${timestamp})${item.name.slice(dotIndex)}`
-            : `${item.name} (archive-${timestamp})`;
+      const hasCollision = existingNames.has(item.name.toLowerCase()) && input.sourceDirectoryId;
+      const effectiveName = hasCollision
+        ? await this.renameForArchiveCollision(item, input.sourceDirectoryId!, existingNames, timestamp)
+        : item.name;
 
-        try {
-          await this.storage.renameFile({
-            directoryId: input.sourceDirectoryId,
-            fileId: item.id,
-            newName,
-          });
-        } catch {
-          // If rename fails, try moving anyway
-        }
-      }
-
+      existingNames.add(effectiveName.toLowerCase());
       fileIdsToMove.push(item.id);
     }
 

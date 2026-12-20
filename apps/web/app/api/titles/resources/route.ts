@@ -1,10 +1,12 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
+import type { AcquisitionFilterPreferences } from "@media-track/contracts";
 import {
   resolveTitleResources,
   buildTitleSearchKeywords,
   buildResourceSearchRun,
   movieAnchorSeason,
   type MediaTitle,
+  type ResourceSnapshot,
   type TrackedSeason,
   type TitleResourceResult,
 } from "@media-track/workflow";
@@ -119,6 +121,31 @@ function buildSyntheticSeason(title: MediaTitle, seasonNumber?: number, target?:
   };
 }
 
+function findMatchingTrackedState(
+  states: Awaited<ReturnType<ReturnType<typeof getWorkflowRepository>["listTrackedSeasonStates"]>>,
+  tmdbId: number,
+  typeHint?: "movie" | "tv" | "anime",
+  seasonNumber?: number,
+  storageId?: string,
+) {
+  const byTmdb = states.filter((state) => {
+    if (state.title.tmdbId !== tmdbId) return false;
+    if (typeHint === "movie") return state.title.type === "movie";
+    if (typeHint === "tv" || typeHint === "anime") return state.title.type !== "movie";
+    return true;
+  });
+  if (byTmdb.length === 0) return { exact: null, titleMatch: null };
+
+  const byStorage = storageId ? byTmdb.filter((state) => state.connectedStorageId === storageId) : byTmdb;
+  if (byStorage.length === 0) return { exact: null, titleMatch: null };
+
+  if (seasonNumber !== undefined) {
+    const exactSeason = byStorage.find((state) => state.season.seasonNumber === seasonNumber) ?? null;
+    return { exact: exactSeason, titleMatch: byStorage[0] ?? null };
+  }
+  return { exact: byStorage[0] ?? null, titleMatch: byStorage[0] ?? null };
+}
+
 async function resolveTitleContext(
   accountId: string,
   tmdbId: number,
@@ -127,12 +154,19 @@ async function resolveTitleContext(
   storageId?: string,
 ): Promise<ResolvedTitleContext | null> {
   const states = await getWorkflowRepository().listTrackedSeasonStates(accountId);
-  const tracked = states.find((state) => state.title.tmdbId === tmdbId);
-  if (tracked) {
+  const { exact, titleMatch } = findMatchingTrackedState(states, tmdbId, typeHint, seasonNumber, storageId);
+  if (exact) {
     return {
-      title: tracked.title,
-      season: tracked.season,
-      connectedStorageId: tracked.connectedStorageId,
+      title: exact.title,
+      season: exact.season,
+      connectedStorageId: exact.connectedStorageId,
+    };
+  }
+  if (titleMatch && seasonNumber !== undefined) {
+    return {
+      title: titleMatch.title,
+      season: buildSyntheticSeason(titleMatch.title, seasonNumber),
+      connectedStorageId: titleMatch.connectedStorageId,
     };
   }
 
@@ -181,6 +215,7 @@ async function handleResourceResult(
     return NextResponse.json({ error: "search failed", detail: result.message }, { status: 502, headers: NO_STORE });
   }
 
+  let resolvedSnapshotId: string | undefined = result.snapshot?.id ?? result.snapshotId;
   if (result.snapshot !== null) {
     try {
       await getWorkflowRepository().saveWorkflowRunSnapshot({
@@ -195,11 +230,11 @@ async function handleResourceResult(
         keepCurrentEpisodes: true,
       });
     } catch (error) {
+      resolvedSnapshotId = undefined;
       console.error("[titles/resources] snapshot persist failed", error);
     }
   }
 
-  const resolvedSnapshotId = result.snapshot?.id ?? result.snapshotId;
   const sourceHealth = result.sourceHealth ?? result.snapshot?.sourceHealth;
   return NextResponse.json(
     {
@@ -214,12 +249,31 @@ async function handleResourceResult(
   );
 }
 
+function formatStreamErrorEvent(result: Exclude<TitleResourceResult, { kind: "ok" }>) {
+  if (result.kind === "throttled") {
+    return {
+      type: "error",
+      kind: result.kind,
+      retryAfterMs: result.retryAfterMs,
+      detail: "too many requests",
+      message: "too many requests",
+    };
+  }
+  const msg = result.kind === "error" ? result.message : result.kind;
+  return {
+    type: "error",
+    kind: result.kind,
+    detail: msg,
+    message: msg,
+  };
+}
+
 function createResourceNdjsonStream(options: {
-  filterPreferences?: any;
+  filterPreferences?: AcquisitionFilterPreferences | undefined;
   accountId: string;
   tmdbId: number;
   keywords: string[];
-  provider: { search: (input: { keyword: string }) => Promise<any> };
+  provider: { search: (input: { keyword: string }) => Promise<ResourceSnapshot> };
   cacheKeySuffix?: string | undefined;
   title: MediaTitle;
   season: TrackedSeason;
@@ -271,6 +325,7 @@ function createResourceNdjsonStream(options: {
               });
               snapshotId = result.snapshot.id;
             } catch (error) {
+              snapshotId = undefined;
               console.error("[titles/resources] snapshot persist failed", error);
             }
           }
@@ -288,23 +343,17 @@ function createResourceNdjsonStream(options: {
             ),
           );
         } else {
-          controller.enqueue(
-            encoder.encode(
-              JSON.stringify({
-                type: "error",
-                kind: result.kind,
-                message: result.kind === "error" ? result.message : result.kind,
-              }) + "\n",
-            ),
-          );
+          controller.enqueue(encoder.encode(JSON.stringify(formatStreamErrorEvent(result)) + "\n"));
         }
       } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
         controller.enqueue(
           encoder.encode(
             JSON.stringify({
               type: "error",
               kind: "error",
-              message: err instanceof Error ? err.message : String(err),
+              detail: msg,
+              message: msg,
             }) + "\n",
           ),
         );

@@ -73,6 +73,12 @@ function normalizeAccess(access: TmdbAccess): TmdbAccess {
  *  — a failing user key must not skip a still-working env-token access. When every
  *  access is already marked dead the set is left untouched and all are retried
  *  (the prior failures may have been transient) rather than throwing blind. */
+function isPermanentDeadAccessError(error: unknown, isTimeoutError: boolean): boolean {
+  if (isTimeoutError) return false;
+  if (error instanceof TmdbHttpError) return error.status === 401 || error.status === 403;
+  return true;
+}
+
 async function fetchViaAccessChain(
   accesses: TmdbAccess[],
   path: string,
@@ -83,67 +89,40 @@ async function fetchViaAccessChain(
   let lastError: unknown = new Error("no TMDB access configured");
   let sawTimeout = false;
   let allErrorsWereNotFound = accesses.length > 0;
-  // NUL sentinel for a token-less access (undefined) so it never collides with a
-  // real (even empty-string) token on the same host — the function treats those
-  // distinctly when setting Authorization, and the dead key must too.
   const accessKey = (a: TmdbAccess) => `${a.baseURL}\n${a.readToken === undefined ? "\u0000" : a.readToken}`;
   const isTimeout = (error: unknown): boolean =>
     (error instanceof Error && error.name === "TimeoutError") || /timeout/i.test(String(error));
-  const tryOnce = async (list: TmdbAccess[]): Promise<{ ok: true; value: unknown } | { ok: false }> => {
+  const tryOnce = async (list: TmdbAccess[]): Promise<{ ok: true; value: unknown } | { ok: false; allTimedOut: boolean }> => {
+    let allTimedOut = list.length > 0;
     for (const access of list) {
       const url = `${access.baseURL}/${path}?${new URLSearchParams(query).toString()}`;
       const headers: Record<string, string> = { "Content-Type": "application/json;charset=utf-8" };
-      if (access.readToken !== undefined) {
-        headers.Authorization = `Bearer ${access.readToken}`;
-      }
-      // Per-hop timeout: the DIRECT api.themoviedb.org hop keeps the fail-fast
-      // budget (a GFW-blackholed connection must not stall the chain — #68/#69);
-      // any OTHER hop is a proxy we chose on purpose (CF Worker / self-hosted),
-      // whose round-trip from a China router measures ~2.4s baseline — live
-      // stress-testing (2026-07-02) showed jitter breaching 4.5s and crashing
-      // the search page / acquire action, so the proxy gets a patient budget.
-      const timeoutMs = access.baseURL.includes("api.themoviedb.org")
-        ? TMDB_DIRECT_TIMEOUT_MS
-        : TMDB_PROXY_TIMEOUT_MS;
+      if (access.readToken !== undefined) headers.Authorization = `Bearer ${access.readToken}`;
+      const timeoutMs = access.baseURL.includes("api.themoviedb.org") ? TMDB_DIRECT_TIMEOUT_MS : TMDB_PROXY_TIMEOUT_MS;
       try {
         const value = await fetchJson(url, { method: "GET", headers, timeoutMs });
-        // Self-heal: a hop that answers is not dead — clear any stale mark so
-        // later calls go straight through instead of relying on the all-dead
-        // retry fallback.
         deadAccesses?.delete(accessKey(access));
         return { ok: true, value };
       } catch (error) {
         lastError = error;
         const notFound = error instanceof TmdbHttpError && error.status === 404;
-        if (!notFound) {
-          allErrorsWereNotFound = false;
-        }
-        if (isTimeout(error)) {
-          sawTimeout = true;
-        }
-        // A 404 is this resource's answer, not a dead hop — the access responded.
-        if (!notFound) {
-          deadAccesses?.add(accessKey(access));
-        }
+        if (!notFound) allErrorsWereNotFound = false;
+        const timedOut = isTimeout(error);
+        if (timedOut) sawTimeout = true; else allTimedOut = false;
+        // 404 is resource-scoped; 429, 5xx, and timeouts are transient and must not poison deadAccesses.
+        if (isPermanentDeadAccessError(error, timedOut)) deadAccesses?.add(accessKey(access));
       }
     }
-    return { ok: false };
+    return { ok: false, allTimedOut };
   };
   const live = deadAccesses ? accesses.filter((a) => !deadAccesses.has(accessKey(a))) : accesses;
   const candidates = live.length > 0 ? live : accesses;
   const first = await tryOnce(candidates);
-  if (first.ok) {
-    return first.value;
-  }
-  // A timeout is the transient failure mode (network jitter, Worker cold start)
-  // — give the FULL chain exactly one more pass before surfacing an error to
-  // the page/action. Non-timeout failures (401/404/parse) are deterministic;
-  // retrying them only adds latency.
-  if (sawTimeout) {
+  if (first.ok) return first.value;
+  // Skip blind full-chain retry when every hop already timed out (caps 24s+ worst-case hang).
+  if (sawTimeout && !first.allTimedOut) {
     const second = await tryOnce(accesses);
-    if (second.ok) {
-      return second.value;
-    }
+    if (second.ok) return second.value;
   }
   if (allErrorsWereNotFound) {
     throw new TmdbNotFoundError(`All ${candidates.length} TMDB access(es) returned HTTP 404`);

@@ -168,7 +168,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "检索记录不存在或已过期，请重新检索" }, { status: 404, headers: NO_STORE });
   }
 
-  const results: Array<{ candidateId: string; status: string; workflowRunId?: string; reason?: string; message?: string }> = [];
   // 目标校验失败 → 422 且**不排队**（绝不制造注定失败的 run）。
   let targetProblem: string | null;
   try {
@@ -183,25 +182,57 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: targetProblem }, { status: 422, headers: NO_STORE });
   }
   // 绑定作品（可选）只解析一次：同一批候选用同一个 title/season。
-  const binding = await resolveBinding({
-    tmdbId: parsed.body.tmdbId,
-    mediaType: parsed.body.mediaType,
-    seasonNumber: parsed.body.seasonNumber,
+  let binding: Awaited<ReturnType<typeof resolveBinding>>;
+  try {
+    binding = await resolveBinding({
+      tmdbId: parsed.body.tmdbId,
+      mediaType: parsed.body.mediaType,
+      seasonNumber: parsed.body.seasonNumber,
+      directoryId,
+    });
+  } catch (error) {
+    const rawMessage = error instanceof Error ? error.message : "取不到该作品元数据";
+    const cleanMessage = rawMessage.replace(/^NOT_FOUND:\s*/, "");
+    return NextResponse.json({ error: cleanMessage }, { status: 422, headers: NO_STORE });
+  }
+
+  const results = await queueSubmittedCandidates({
+    candidates,
+    accountId,
+    connectedStorageId: creds.id,
+    snapshot,
     directoryId,
+    displayPath,
+    binding,
+    repository,
   });
 
-  for (const candidateId of candidates) {
+  return NextResponse.json({ submissions: results }, { headers: NO_STORE });
+}
+
+async function queueSubmittedCandidates(input: {
+  candidates: string[];
+  accountId: string;
+  connectedStorageId: string;
+  snapshot: NonNullable<Awaited<ReturnType<typeof loadOwnerIngestSnapshot>>>;
+  directoryId: string;
+  displayPath: string;
+  binding: Awaited<ReturnType<typeof resolveBinding>>;
+  repository: ReturnType<typeof getWorkflowRepository>;
+}): Promise<Array<{ candidateId: string; status: string; workflowRunId?: string; reason?: string; message?: string }>> {
+  const results: Array<{ candidateId: string; status: string; workflowRunId?: string; reason?: string; message?: string }> = [];
+  for (const candidateId of input.candidates) {
     const queued = await queueOwnerIngest({
       request: {
-        accountId,
-        connectedStorageId: creds.id,
-        snapshot,
+        accountId: input.accountId,
+        connectedStorageId: input.connectedStorageId,
+        snapshot: input.snapshot,
         candidateId,
-        targetDirectoryId: directoryId,
-        ...(displayPath ? { targetDisplayPath: displayPath } : {}),
-        ...(binding === null ? {} : { title: binding.title, season: binding.season }),
+        targetDirectoryId: input.directoryId,
+        ...(input.displayPath ? { targetDisplayPath: input.displayPath } : {}),
+        ...(input.binding === null ? {} : { title: input.binding.title, season: input.binding.season }),
       },
-      repository,
+      repository: input.repository,
     }).catch((error: unknown) => ({
       status: "rejected" as const,
       reason: "not_found" as const,
@@ -216,8 +247,7 @@ export async function POST(request: NextRequest) {
       results.push({ candidateId, status: "rejected", reason: queued.reason, message: queued.copy });
     }
   }
-
-  return NextResponse.json({ submissions: results }, { headers: NO_STORE });
+  return results;
 }
 
 /**

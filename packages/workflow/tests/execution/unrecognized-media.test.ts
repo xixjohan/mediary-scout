@@ -71,6 +71,13 @@ describe("sniffVideoContainer", () => {
     expect(sniffVideoContainer(head)).toBe("ts");
   });
 
+  it("长度不足 189 字节时即使首字节是 0x47 也不误判为 MPEG-TS", () => {
+    const shortHead = new Uint8Array(32).fill(0);
+    shortHead[0] = 0x47;
+    expect(sniffVideoContainer(shortHead)).toBe("unknown");
+    expect(sniffVideoContainer(bytes(0x47))).toBe("unknown");
+  });
+
   it("无法判定时返回 unknown（不猜）", () => {
     expect(sniffVideoContainer(bytes("hello world"))).toBe("unknown");
     expect(sniffVideoContainer(new Uint8Array(0))).toBe("unknown");

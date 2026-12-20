@@ -1,3 +1,4 @@
+import { BoundedTtlMap } from "@media-track/shared";
 import type {
   DriveBreadcrumb,
   DriveDirectoryListing,
@@ -10,24 +11,44 @@ export interface DirectoryNode {
   parentId?: string;
 }
 
+const DEFAULT_CACHE_MAX_ENTRIES = 2000;
+const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000;
+
 export class DriveDirectoryCache {
-  private readonly nodes = new Map<string, DirectoryNode>();
+  private readonly nodes: BoundedTtlMap<string, DirectoryNode>;
   private readonly opts: DriveFileManagerOptions;
 
   constructor(opts: DriveFileManagerOptions) {
     this.opts = opts;
-    const rootId = opts.rootCid || "0";
+    this.nodes = new BoundedTtlMap<string, DirectoryNode>({
+      maxEntries: DEFAULT_CACHE_MAX_ENTRIES,
+      ttlMs: DEFAULT_CACHE_TTL_MS,
+    });
+    this.seedPresets();
+  }
+
+  private seedPresets(): void {
+    const rootId = this.opts.rootCid || "0";
     this.nodes.set(rootId, { name: "根目录" });
-    if (opts.moviesCid) this.nodes.set(opts.moviesCid, { name: "电影", parentId: rootId });
-    if (opts.tvCid) this.nodes.set(opts.tvCid, { name: "剧集", parentId: rootId });
-    if (opts.animeCid) this.nodes.set(opts.animeCid, { name: "动漫", parentId: rootId });
+    if (this.opts.moviesCid) this.nodes.set(this.opts.moviesCid, { name: "电影", parentId: rootId });
+    if (this.opts.tvCid) this.nodes.set(this.opts.tvCid, { name: "剧集", parentId: rootId });
+    if (this.opts.animeCid) this.nodes.set(this.opts.animeCid, { name: "动漫", parentId: rootId });
+  }
+
+  private getPresetNode(id: string): DirectoryNode | undefined {
+    const rootId = this.opts.rootCid || "0";
+    if (id === rootId) return { name: "根目录" };
+    if (this.opts.moviesCid && id === this.opts.moviesCid) return { name: "电影", parentId: rootId };
+    if (this.opts.tvCid && id === this.opts.tvCid) return { name: "剧集", parentId: rootId };
+    if (this.opts.animeCid && id === this.opts.animeCid) return { name: "动漫", parentId: rootId };
+    return undefined;
   }
 
   recordChildren(parentId: string, items: DriveFileItem[]): void {
     for (const item of items) {
       if (item.isFolder && item.id) {
         const existing = this.nodes.get(item.id);
-        if (!existing || existing.name !== item.name) {
+        if (!existing || existing.name !== item.name || existing.parentId !== parentId) {
           this.nodes.set(item.id, { name: item.name, parentId });
         }
       }
@@ -39,7 +60,16 @@ export class DriveDirectoryCache {
   }
 
   getNode(id: string): DirectoryNode | undefined {
-    return this.nodes.get(id);
+    return this.nodes.get(id) ?? this.getPresetNode(id);
+  }
+
+  invalidate(id?: string): void {
+    if (id !== undefined) {
+      this.nodes.delete(id);
+      return;
+    }
+    this.nodes.clear();
+    this.seedPresets();
   }
 
   resolveCurrentName(dirId: string, realName?: string): string {
@@ -66,7 +96,7 @@ export class DriveDirectoryCache {
 
     while (curr && !visited.has(curr)) {
       visited.add(curr);
-      const node = this.nodes.get(curr);
+      const node = this.getNode(curr);
       const name = curr === targetDir && realName ? realName : node?.name;
       if (name) {
         breadcrumbs.unshift({ id: curr, name });

@@ -103,6 +103,8 @@ export const SQLITE_SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS idx_notifications_run
     ON notifications (workflow_run_id, ordinal);
+  CREATE INDEX IF NOT EXISTS idx_notifications_created_at
+    ON notifications (json_extract(payload, '$.createdAt'));
   CREATE TABLE IF NOT EXISTS app_settings (
     key text PRIMARY KEY,
     value text NOT NULL
@@ -121,6 +123,8 @@ export const SQLITE_SCHEMA = `
     expires_at text,
     recorded_at text NOT NULL
   );
+  CREATE INDEX IF NOT EXISTS idx_dead_links_expires_at
+    ON dead_links (expires_at);
   CREATE TABLE IF NOT EXISTS agent_memories (
     id text PRIMARY KEY,
     account_id text NOT NULL,

@@ -148,6 +148,7 @@ export function SubscriptionModal({
   const [preview, setPreview] = useState<PreviewOutcome | null>(null);
   const [previewProgress, setPreviewProgress] = useState<PreviewProgress | null>(null);
   const latestRequestRef = useRef(0);
+  const touchedRef = useRef(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [throttleMs, setThrottleMs] = useState(0);
   const [step, setStep] = useState<0 | 1 | 2>(0);
@@ -188,13 +189,14 @@ export function SubscriptionModal({
   useEffect(() => {
     if (!isOpen) return;
     let alive = true;
+    touchedRef.current = false;
     fetch(`/api/titles/subscription-policy?tmdbId=${tmdbId}&mediaType=${mediaType}`)
       .then(async (res) => {
         const body: unknown = await res.json().catch(() => null);
         return mapPolicyLoadResponse(res.status, body);
       })
       .then((loaded) => {
-        if (!alive || loaded === null) return;
+        if (!alive || loaded === null || touchedRef.current) return;
         setDraft((prev) => mergeLoadedPolicy(prev, loaded));
         setActivePreset("custom");
       })
@@ -242,7 +244,6 @@ export function SubscriptionModal({
       }
       // 429 是「等一下」，不是「规则错了」：把倒计时窗口记下来，按钮在该窗口内禁用。
       if (result.retryAfterMs > 0) setThrottleMs(result.retryAfterMs);
-      if (result.retryAfterMs > 0) setThrottleMs(result.retryAfterMs);
       setPreviewError(result.failure ?? "预览失败，请重试");
       return false;
     } catch {
@@ -259,18 +260,21 @@ export function SubscriptionModal({
   };
 
   const applyPreset = (preset: PresetKind) => {
+    touchedRef.current = true;
     setActivePreset(preset);
     setDraft((current) => PRESETS[preset].build(current));
     invalidatePreview();
   };
 
   const toggleChip = (field: "mustContain" | "mustNotContain", chip: string) => {
+    touchedRef.current = true;
     setDraft((current) => ({ ...current, [field]: toggleTerm(current[field], chip, current.useRegex) }));
     setActivePreset("custom");
     invalidatePreview();
   };
 
   const handleToggleSeason = (seasonNumber: number) => {
+    touchedRef.current = true;
     setSelectedSeasons((current) => {
       const next = new Set(current);
       if (next.has(seasonNumber)) {
@@ -291,6 +295,7 @@ export function SubscriptionModal({
   };
 
   const handleToggleExcludeSpecial = (exclude: boolean) => {
+    touchedRef.current = true;
     setExcludeSpecial(exclude);
     setSelectedSeasons((current) => {
       const next = new Set(current);
@@ -304,8 +309,12 @@ export function SubscriptionModal({
     invalidatePreview();
   };
 
-  const selectAllSeasons = () => setSelectedSeasons(new Set(allSeasonNums.filter((number) => !excludeSpecial || number !== 0)));
+  const selectAllSeasons = () => {
+    touchedRef.current = true;
+    setSelectedSeasons(new Set(allSeasonNums.filter((number) => !excludeSpecial || number !== 0)));
+  };
   const selectLatestSeason = () => {
+    touchedRef.current = true;
     const available = allSeasonNums.filter((number) => !excludeSpecial || number !== 0);
     if (available.length > 0) setSelectedSeasons(new Set([available[available.length - 1]!]));
   };
@@ -362,6 +371,7 @@ export function SubscriptionModal({
   };
 
   const handleDraftChange = (patch: Partial<PolicyDraft>) => {
+    touchedRef.current = true;
     setDraft((previous) => ({ ...previous, ...patch }));
     setActivePreset("custom");
     invalidatePreview();

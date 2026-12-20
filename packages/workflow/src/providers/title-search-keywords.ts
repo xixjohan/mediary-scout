@@ -110,6 +110,40 @@ function collectDefaultLadderKeywords(title: MediaTitle, push: PushKeyword): voi
   for (const alias of title.aliases) push(alias, "alias");
 }
 
+function ensureOriginalOrAliasSlot(
+  out: TitleSearchKeyword[],
+  cap: number,
+  options: SearchKeywordOptions | undefined,
+): TitleSearchKeyword[] {
+  const top = out.slice(0, cap);
+  const hasSeason = typeof options?.seasonNumber === "number" && options.seasonNumber > 0;
+  const hasEpisode = typeof options?.episodeNumber === "number" && options.episodeNumber > 0;
+  if (!hasSeason || !hasEpisode || cap < 2) {
+    return top;
+  }
+  const hasForeign = top.some((entry) => entry.origin === "originalTitle" || entry.origin === "alias");
+  if (hasForeign) {
+    return top;
+  }
+  const foreignCandidate = out
+    .slice(cap)
+    .find((entry) => entry.origin === "originalTitle" || entry.origin === "alias");
+  if (!foreignCandidate) {
+    return top;
+  }
+  let replaceIdx = -1;
+  for (let i = top.length - 1; i >= 0; i -= 1) {
+    if (top[i]!.origin === "episode") {
+      replaceIdx = i;
+      break;
+    }
+  }
+  if (replaceIdx >= 0) {
+    top[replaceIdx] = foreignCandidate;
+  }
+  return top;
+}
+
 export function buildTitleSearchKeywords(
   title: MediaTitle,
   options?: SearchKeywordOptions,
@@ -131,7 +165,7 @@ export function buildTitleSearchKeywords(
   collectDefaultLadderKeywords(title, push);
 
   const cap = options?.maxKeywords ?? MAX_KEYWORDS;
-  return out.slice(0, cap);
+  return ensureOriginalOrAliasSlot(out, cap, options);
 }
 
 /** Just the keyword strings, in ladder order. */

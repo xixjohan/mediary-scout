@@ -55,6 +55,7 @@ export interface MediaSearchProvider {
     totalPages: number;
     totalResults: number;
     source: MediaSource;
+    providerError?: string | undefined;
   }>;
 }
 
@@ -227,6 +228,11 @@ interface CandidatePoolResult {
   providerError?: string | undefined;
 }
 
+async function queryProvider(p: MediaSearchProvider, query: string, page: number, pageSize: number) {
+  if (p.searchMediaPage) return p.searchMediaPage({ query, page, pageSize });
+  return { candidates: await p.searchMedia({ query, page, pageSize }), totalPages: undefined, totalResults: undefined, source: undefined, providerError: undefined };
+}
+
 async function loadCandidatePool(
   input: Parameters<typeof getSearchPageView>[0],
   query: string,
@@ -234,49 +240,27 @@ async function loadCandidatePool(
   pageSize: number,
   cacheKey: string,
 ): Promise<CandidatePoolResult> {
-  let cached = await input.cache.get(cacheKey);
-  if (!cached && page === 1) {
-    cached = await input.cache.get(query);
-  }
+  const cached = (await input.cache.get(cacheKey)) ?? (page === 1 ? await input.cache.get(query) : null);
   if (cached) return { candidates: cached, cached: true };
-
   try {
-    if (input.provider.searchMediaPage) {
-      const res = await input.provider.searchMediaPage({ query, page, pageSize });
-      await input.cache.set(cacheKey, res.candidates);
-      return {
-        candidates: res.candidates,
-        cached: false,
-        totalPages: res.totalPages,
-        totalResults: res.totalResults,
-        source: res.source,
-      };
+    const res = await queryProvider(input.provider, query, page, pageSize);
+    if (res.candidates.length === 0 && res.providerError) {
+      return { candidates: [], cached: false, source: res.source, providerError: res.providerError };
     }
-    const fresh = await input.provider.searchMedia({ query, page, pageSize });
-    await input.cache.set(cacheKey, fresh);
-    return { candidates: fresh, cached: false };
+    await input.cache.set(cacheKey, res.candidates);
+    return { candidates: res.candidates, cached: false, totalPages: res.totalPages, totalResults: res.totalResults, source: res.source };
   } catch (error) {
-    if (input.fallbackProvider) {
-      try {
-        if (input.fallbackProvider.searchMediaPage) {
-          const fbRes = await input.fallbackProvider.searchMediaPage({ query, page, pageSize });
-          await input.cache.set(cacheKey, fbRes.candidates);
-          return {
-            candidates: fbRes.candidates,
-            cached: false,
-            totalPages: fbRes.totalPages,
-            totalResults: fbRes.totalResults,
-            source: fbRes.source,
-          };
-        }
-        const fallbackRes = await input.fallbackProvider.searchMedia({ query, page, pageSize });
-        await input.cache.set(cacheKey, fallbackRes);
-        return { candidates: fallbackRes, cached: false };
-      } catch {
-        // ignore
+    if (!input.fallbackProvider) return { candidates: [], cached: false, providerError: describeError(error) };
+    try {
+      const fb = await queryProvider(input.fallbackProvider, query, page, pageSize);
+      if (fb.candidates.length === 0 && fb.providerError) {
+        return { candidates: [], cached: false, source: fb.source, providerError: `${describeError(error)}; fallback: ${fb.providerError}` };
       }
+      await input.cache.set(cacheKey, fb.candidates);
+      return { candidates: fb.candidates, cached: false, totalPages: fb.totalPages, totalResults: fb.totalResults, source: fb.source };
+    } catch (fbError) {
+      return { candidates: [], cached: false, providerError: `${describeError(error)}; fallback: ${describeError(fbError)}` };
     }
-    return { candidates: [], cached: false, providerError: describeError(error) };
   }
 }
 
@@ -291,34 +275,21 @@ async function resolveEmptyCandidates(
   totalPages?: number | undefined;
   totalResults?: number | undefined;
   source?: MediaSource | undefined;
+  providerError?: string | undefined;
 }> {
   const interpreted = await interpretUnfoundQuery(query, input);
   if (interpreted) {
     const found = await safeSearch(input, interpreted);
-    if (found && found.length > 0) {
-      return { candidates: found, interpretedQuery: interpreted };
-    }
+    if (found && found.length > 0) return { candidates: found, interpretedQuery: interpreted };
   }
-
-  if (input.fallbackProvider) {
-    try {
-      if (input.fallbackProvider.searchMediaPage) {
-        const fbRes = await input.fallbackProvider.searchMediaPage({ query, page, pageSize });
-        return {
-          candidates: fbRes.candidates,
-          totalPages: fbRes.totalPages,
-          totalResults: fbRes.totalResults,
-          source: fbRes.source,
-        };
-      }
-      const fb = await input.fallbackProvider.searchMedia({ query, page, pageSize });
-      return { candidates: fb };
-    } catch {
-      // ignore
-    }
+  if (!input.fallbackProvider) return { candidates: [] as MediaSearchCandidate[] };
+  try {
+    const fb = await queryProvider(input.fallbackProvider, query, page, pageSize);
+    const err = fb.candidates.length === 0 && fb.providerError ? { providerError: fb.providerError } : {};
+    return { candidates: fb.candidates, totalPages: fb.totalPages, totalResults: fb.totalResults, source: fb.source, ...err };
+  } catch (fbError) {
+    return { candidates: [] as MediaSearchCandidate[], providerError: describeError(fbError) };
   }
-
-  return { candidates: [] };
 }
 
 async function resolveSearchResults(
@@ -328,25 +299,9 @@ async function resolveSearchResults(
   pageSize: number,
   input: Parameters<typeof getSearchPageView>[0],
 ) {
-  if (pool.candidates.length > 0) {
-    return {
-      candidates: pool.candidates,
-      interpretedQuery: undefined as string | undefined,
-      fallbackMeta: undefined as
-        | { totalPages?: number | undefined; totalResults?: number | undefined; source?: MediaSource | undefined }
-        | undefined,
-    };
-  }
-  const resolved = await resolveEmptyCandidates(query, page, pageSize, input);
-  return {
-    candidates: resolved.candidates,
-    interpretedQuery: resolved.interpretedQuery,
-    fallbackMeta: {
-      totalPages: resolved.totalPages,
-      totalResults: resolved.totalResults,
-      source: resolved.source,
-    },
-  };
+  if (pool.candidates.length > 0) return { candidates: pool.candidates, interpretedQuery: undefined, fallbackMeta: undefined };
+  const r = await resolveEmptyCandidates(query, page, pageSize, input);
+  return { candidates: r.candidates, interpretedQuery: r.interpretedQuery, fallbackMeta: { totalPages: r.totalPages, totalResults: r.totalResults, source: r.source, providerError: r.providerError } };
 }
 
 function calculateSearchPageMeta(
@@ -455,6 +410,20 @@ export async function getSearchPageView(input: {
     pageSize,
     input,
   );
+  if (candidates.length === 0 && fallbackMeta?.providerError) {
+    return {
+      query,
+      state: "provider_error",
+      cacheStatus: "miss",
+      candidates: [],
+      page,
+      pageSize,
+      totalPages: 1,
+      totalResults: 0,
+      ...(fallbackMeta.source ? { source: fallbackMeta.source } : {}),
+      providerError: fallbackMeta.providerError,
+    };
+  }
   const { source, totalPages, totalResults } = calculateSearchPageMeta(
     candidates,
     page,

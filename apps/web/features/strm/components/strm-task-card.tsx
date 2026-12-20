@@ -39,10 +39,29 @@ function DeliveryModeBadge({ deliveryMode }: { deliveryMode?: StrmDeliveryMode |
   );
 }
 
-function TaskStatusBadge({ isRunning, isPaused }: { isRunning: boolean; isPaused: boolean }) {
+function resolveLastScanStatusLabel(status?: string | null): string {
+  if (status === "succeeded") return "成功";
+  if (status === "failed") return "失败";
+  if (status === "running") return "运行中";
+  if (status === "idle") return "已就绪";
+  return status || "完成";
+}
+
+function TaskStatusBadge({
+  isRunning,
+  isPaused,
+  status,
+  lastErrorMessage,
+}: {
+  isRunning: boolean;
+  isPaused: boolean;
+  status: StrmTask["status"];
+  lastErrorMessage?: string | null;
+}) {
   let label = "已就绪";
   let bg = "rgba(34, 197, 94, 0.2)";
   let color = "#4ade80";
+  let title: string | undefined;
 
   if (isRunning) {
     label = "扫描中";
@@ -52,10 +71,18 @@ function TaskStatusBadge({ isRunning, isPaused }: { isRunning: boolean; isPaused
     label = "已暂停";
     bg = "rgba(107, 114, 128, 0.2)";
     color = "#9ca3af";
+  } else if (status === "error") {
+    label = "异常";
+    bg = "rgba(239, 68, 68, 0.2)";
+    color = "#f87171";
+    title = lastErrorMessage || "上次扫描失败";
   }
 
   return (
-    <span style={{ fontSize: "0.75rem", padding: "0.15rem 0.5rem", borderRadius: "999px", background: bg, color }}>
+    <span
+      style={{ fontSize: "0.75rem", padding: "0.15rem 0.5rem", borderRadius: "999px", background: bg, color }}
+      title={title}
+    >
       {label}
     </span>
   );
@@ -95,7 +122,12 @@ export function StrmTaskCard({
               📺 {task.mediaLibraryName}
             </span>
           )}
-          <TaskStatusBadge isRunning={isRunning} isPaused={isPaused} />
+          <TaskStatusBadge
+            isRunning={isRunning}
+            isPaused={isPaused}
+            status={task.status}
+            lastErrorMessage={task.lastErrorMessage}
+          />
         </div>
 
         <div className="strm-task-card-details">
@@ -116,7 +148,21 @@ export function StrmTaskCard({
           </div>
           {task.lastScanAt && (
             <div style={{ display: "flex", alignItems: "center", gap: "0.35rem", fontSize: "0.8rem", color: "#888" }}>
-              <Clock size={12} /> 上次扫描：{new Date(task.lastScanAt).toLocaleString()} ({task.lastScanStatus || "完成"})
+              <Clock size={12} /> 上次扫描：{new Date(task.lastScanAt).toLocaleString()} ({resolveLastScanStatusLabel(task.lastScanStatus)})
+            </div>
+          )}
+          {task.status === "error" && task.lastErrorMessage && (
+            <div
+              style={{
+                fontSize: "0.8rem",
+                color: "#f87171",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+              title={task.lastErrorMessage}
+            >
+              最近错误：{task.lastErrorMessage}
             </div>
           )}
         </div>

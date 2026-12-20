@@ -252,12 +252,40 @@ export async function defaultRuntime(): Promise<WorkerRuntime> {
     runDueStrmTasks: () => runDueStrmTasks(),
     runTokenKeepAlive: async () => {
       const { runPan115TokenKeepAlive } = await import("./pan115-token-keepalive");
-      const { getCurrentAccountId } = await import("./workflow-runtime");
-      const accountId = await getCurrentAccountId();
-      const keepAliveResult = await runPan115TokenKeepAlive(accountId);
-      if (keepAliveResult.fatal > 0) {
+      const { getCurrentAccountId, getWorkflowRepository } = await import("./workflow-runtime");
+      const repo = typeof getWorkflowRepository === "function" ? getWorkflowRepository() : undefined;
+      let accountIds: string[] = [];
+      if (repo && typeof repo.listAccounts === "function") {
+        try {
+          const accounts = await repo.listAccounts();
+          accountIds = accounts.map((a) => a.id).filter((id): id is string => Boolean(id));
+        } catch (error) {
+          console.error(
+            `[token-keepalive] failed to list accounts, falling back to current account: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
+      }
+      if (accountIds.length === 0) {
+        accountIds = [await getCurrentAccountId()];
+      }
+      let totalFatal = 0;
+      for (const accountId of accountIds) {
+        try {
+          const keepAliveResult = await runPan115TokenKeepAlive(accountId);
+          totalFatal += keepAliveResult.fatal;
+        } catch (error) {
+          console.error(
+            `[token-keepalive] keep-alive failed for account ${accountId}: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
+      }
+      if (totalFatal > 0) {
         console.error(
-          `[token-keepalive] ${keepAliveResult.fatal} account(s) have revoked tokens and need re-authorization`,
+          `[token-keepalive] ${totalFatal} account(s) have revoked tokens and need re-authorization`,
         );
       }
     },

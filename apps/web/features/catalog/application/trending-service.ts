@@ -1,3 +1,4 @@
+import { BoundedTtlMap } from "@media-track/shared";
 import { fetchTmdbList, calculatePageWindow, normalizePageSize } from "@media-track/workflow";
 import { getTmdbAccesses, getAccountScopedSettings, getCurrentAccountId } from "../../../lib/workflow-runtime";
 import {
@@ -170,13 +171,45 @@ export async function fetchFeedCards(
   }
 }
 
+const TRENDING_CACHE_TTL_MS = 15 * 60 * 1000;
+const TRENDING_FAILURE_BACKOFF_MS = 2 * 60 * 1000;
+const TRENDING_FETCH_TIMEOUT_MS = 3500;
+const discoverFeedCache = new BoundedTtlMap<string, TrendingCard[]>({
+  maxEntries: 100,
+  ttlMs: TRENDING_CACHE_TTL_MS,
+});
+const trendingFeedCache = new BoundedTtlMap<string, TrendingCard[]>({
+  maxEntries: 30,
+  ttlMs: TRENDING_CACHE_TTL_MS,
+});
+
+function withFeedTimeout<T>(task: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), timeoutMs);
+  });
+  return Promise.race([task, timeoutPromise]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
 /** Fetch + map one feed. Any failure → [] (silent degrade; the row hides and the
  *  search page falls back to its original empty state). Never throws. */
 export async function getTrending(kind: TrendingKind): Promise<TrendingCard[]> {
   try {
-    const accesses = await getTmdbAccesses(getAccountScopedSettings(await getCurrentAccountId()));
-    const cards = await fetchFeedCards(accesses, kind);
-    return cards.slice(0, 12);
+    const accountId = await getCurrentAccountId();
+    const cacheKey = `${accountId}:${kind}`;
+    const cached = trendingFeedCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+    const accesses = await getTmdbAccesses(getAccountScopedSettings(accountId));
+    const cards = await withFeedTimeout(fetchFeedCards(accesses, kind), TRENDING_FETCH_TIMEOUT_MS, []);
+    const sliced = cards.slice(0, 12);
+    trendingFeedCache.set(
+      cacheKey,
+      sliced,
+      sliced.length > 0 ? TRENDING_CACHE_TTL_MS : TRENDING_FAILURE_BACKOFF_MS,
+    );
+    return sliced;
   } catch {
     return [];
   }
@@ -446,8 +479,15 @@ export async function getDiscoverFeed(
   doubanMap?: Map<string, { score: number }>,
 ): Promise<TrendingCard[]> {
   try {
-    const accesses = await getTmdbAccesses(getAccountScopedSettings(await getCurrentAccountId()));
-    const rawCards = await fetchRawFeedPool(accesses, filterParams);
+    const accountId = await getCurrentAccountId();
+    const canCache = !doubanMap || doubanMap.size === 0;
+    const cacheKey = `${accountId}:${JSON.stringify(filterParams ?? {})}`;
+    if (canCache) {
+      const cached = discoverFeedCache.get(cacheKey);
+      if (cached !== undefined) return cached;
+    }
+    const accesses = await getTmdbAccesses(getAccountScopedSettings(accountId));
+    const rawCards = await withFeedTimeout(fetchRawFeedPool(accesses, filterParams), TRENDING_FETCH_TIMEOUT_MS, []);
     const filtered = rawCards.filter((card) => {
       if (filterParams?.type && !matchesItemType(card, filterParams.type)) return false;
       if (filterParams?.country && !matchesItemCountry(card, filterParams.country)) return false;
@@ -457,7 +497,15 @@ export async function getDiscoverFeed(
     });
 
     const pageSize = normalizePageSize(filterParams?.pageSize);
-    return sortItems(filtered, filterParams?.sort, doubanMap).slice(0, pageSize);
+    const sorted = sortItems(filtered, filterParams?.sort, doubanMap).slice(0, pageSize);
+    if (canCache) {
+      discoverFeedCache.set(
+        cacheKey,
+        sorted,
+        sorted.length > 0 ? TRENDING_CACHE_TTL_MS : TRENDING_FAILURE_BACKOFF_MS,
+      );
+    }
+    return sorted;
   } catch {
     return [];
   }

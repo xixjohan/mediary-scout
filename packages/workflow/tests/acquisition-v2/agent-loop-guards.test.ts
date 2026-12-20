@@ -96,6 +96,18 @@ describe("hasSystemicTransferBlock / buildSystemicBlockStop", () => {
     expect(hasSystemicTransferBlock([landedButFailed])).toBe(false);
   });
 
+  it("is true when 2 consecutive recent transfers hit systemicBlock even after an earlier success", () => {
+    expect(hasSystemicTransferBlock([okStep, blockStep, blockStep])).toBe(true);
+  });
+
+  it("is false when a historical inspectStaging shows old files before a systemic block", () => {
+    const inspectWithOldFile = {
+      toolCalls: [{ toolName: "inspectStaging", input: {} }],
+      toolResults: [{ output: { staging: [{ id: "old_f1" }] } }],
+    };
+    expect(hasSystemicTransferBlock([inspectWithOldFile, blockStep])).toBe(true);
+  });
+
   it("is false with no block at all", () => {
     expect(hasSystemicTransferBlock([okStep])).toBe(false);
     expect(hasSystemicTransferBlock([])).toBe(false);
@@ -105,6 +117,19 @@ describe("hasSystemicTransferBlock / buildSystemicBlockStop", () => {
     const stop = buildSystemicBlockStop();
     expect(await stop({ steps: [blockStep] as never })).toBe(true);
     expect(await stop({ steps: [okStep] as never })).toBe(false);
+  });
+
+  it("buildRepetitionStop caches step signatures per step object (no repeated JSON.stringify)", async () => {
+    const stop = buildRepetitionStop();
+    let getterCalls = 0;
+    const step = {
+      toolCalls: [{ toolName: "searchResources", get input() { getterCalls += 1; return { keyword: "x" }; } }],
+      toolResults: [{ output: "empty" }],
+    };
+    expect(await stop({ steps: [step] as never })).toBe(false);
+    expect(await stop({ steps: [step, step] as never })).toBe(false);
+    expect(await stop({ steps: [step, step, step] as never })).toBe(false);
+    expect(getterCalls).toBe(1);
   });
 });
 

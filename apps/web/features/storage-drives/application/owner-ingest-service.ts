@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { BoundedTtlMap } from "@media-track/shared";
 import {
   CooldownLimiter,
   ownerIngestSeasonId,
@@ -43,8 +44,21 @@ export const OWNER_INGEST_TTL_MS = 30 * 60 * 1000;
 /** 60 秒：同一关键字的重复检索冷却。 */
 export const OWNER_INGEST_COOLDOWN_MS = 60 * 1000;
 
+let cacheClockMs: number | null = null;
+const readClockMs = () => cacheClockMs ?? Date.now();
+
+function withCacheClock<T>(nowMs: number, fn: () => T): T {
+  const previous = cacheClockMs;
+  cacheClockMs = nowMs;
+  try {
+    return fn();
+  } finally {
+    cacheClockMs = previous;
+  }
+}
+
 export const ownerIngestLimiter = new CooldownLimiter({
-  now: () => Date.now(),
+  now: readClockMs,
   cooldownMs: OWNER_INGEST_COOLDOWN_MS,
 });
 
@@ -84,9 +98,17 @@ export type OwnerIngestSearchOutcome =
   | { kind: "throttled"; retryAfterMs: number }
   | { kind: "error"; message: string };
 
-/** 进程内缓存：同 (account, keyword) 30 分钟内重复检索直接命中。与
- *  `/api/titles/resources` 的 TitleResourceCache 同构，但键是关键字。 */
-const keywordCache = new Map<string, { at: number; searchRunId: string; candidates: ResourceCandidateView[] }>();
+/** 进程内定长 TTL 缓存：同 (account, backend, keyword) 30 分钟内重复检索直接命中。
+ *  与 `/api/titles/resources` 的 TitleResourceCache 同构，但键是关键字且受上限与 TTL 双重约束。 */
+const OWNER_INGEST_CACHE_MAX_ENTRIES = 200;
+const keywordCache = new BoundedTtlMap<
+  string,
+  { at: number; searchRunId: string; candidates: ResourceCandidateView[] }
+>({
+  maxEntries: OWNER_INGEST_CACHE_MAX_ENTRIES,
+  ttlMs: OWNER_INGEST_TTL_MS,
+  now: readClockMs,
+});
 
 export function _resetOwnerIngestCacheForTests(): void {
   keywordCache.clear();
@@ -118,8 +140,8 @@ export async function searchOwnerIngestCandidates(input: {
   const cacheKey = cooldownKey;
   const nowMs = Date.parse((input.now ?? (() => new Date().toISOString()))());
 
-  const cached = keywordCache.get(cacheKey);
-  if (cached !== undefined && nowMs - cached.at < OWNER_INGEST_TTL_MS) {
+  const cached = withCacheClock(nowMs, () => keywordCache.get(cacheKey));
+  if (cached !== undefined && nowMs >= cached.at && nowMs - cached.at < OWNER_INGEST_TTL_MS) {
     return {
       kind: "ok",
       result: {
@@ -133,8 +155,11 @@ export async function searchOwnerIngestCandidates(input: {
   }
 
   // 缓存未命中才消耗冷却额度：刷新页面/回看上次结果不该被罚 60 秒。
-  if (!ownerIngestLimiter.tryAcquire(cooldownKey)) {
-    return { kind: "throttled", retryAfterMs: ownerIngestLimiter.remainingMs(cooldownKey) };
+  if (!withCacheClock(nowMs, () => ownerIngestLimiter.tryAcquire(cooldownKey))) {
+    return {
+      kind: "throttled",
+      retryAfterMs: withCacheClock(nowMs, () => ownerIngestLimiter.remainingMs(cooldownKey)),
+    };
   }
 
   const searchRunId = `${input.accountId}_${createHash("sha1").update(`${keyword}|${nowMs}|${Math.random()}`).digest("hex").slice(0, 12)}`;
@@ -175,7 +200,9 @@ export async function searchOwnerIngestCandidates(input: {
   });
 
   if (views.length > 0) {
-    keywordCache.set(cacheKey, { at: nowMs, searchRunId, candidates: views });
+    withCacheClock(nowMs, () => {
+      keywordCache.set(cacheKey, { at: nowMs, searchRunId, candidates: views });
+    });
   }
   // 空结果也可能是源故障；上面已经区分了（只有抛错才 reset）。
   return {

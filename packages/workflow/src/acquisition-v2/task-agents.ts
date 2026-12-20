@@ -18,10 +18,16 @@ export { userRequestBlock, type UserRequestPromptInput } from "./user-request-bl
  * disasters spelled out as the WHY.
  */
 function skillMandate(agent: "movie" | "tv"): string {
-  return `⛔ MANDATORY — before ANY reasoning or tool call, read your skill; re-read it DURING the loop when entering a new phase. It is NOT optional.
+  return `⛔ MANDATORY PLAYBOOK — Core rules are already embedded inline in this prompt, so do NOT waste startup turns calling readSkill for routine runs. Only call readSkill on demand when you hit an edge case, repeated failure, or need worked examples; re-read the relevant section DURING the loop when entering an unusual phase.
 ${skillIndexForAgent(agent)}
-Acting before you have read it — or reaching a transfer/move/delete/mark without having re-read the section that governs it — makes you the old mechanical transferrer: it searched 16 times, hammered 115 into a rate-limit (the 逆鳞), transferred 6 overlapping full-season packs, deleted the LARGER/better files, and left libraries corrupted. DO NOT be that agent. The skill is the source of truth for HOW to act; skipping the governing section before a side effect is task failure.
-⚡ FAST-PATH EFFICIENCY: Read each needed section ONCE per phase (do not repeat identical readSkill calls for a section already in your context), and batch read-only inspection calls in the same turn to minimize round-trip latency.`;
+Inline core rules (same invariants as the skill manual):
+- Evidence → Facts → Decision before every side effect (transfer / move / delete / mark).
+- Decide the smallest covering set FIRST, then transfer back-to-back (never transfer-one → search-again → transfer-one).
+- Trust forced reread output over title predictions; dedup by keeping the LARGER real file size.
+- Stop immediately on systemicBlock (account quota/auth/VIP) — never keep grinding candidates.
+- Only markObtained after verifying the real files are placed flat in the target directory.
+Ignoring these rules — or skipping the governing section before an unusual side effect — makes you the old mechanical transferrer: it searched 16 times, hammered 115 into a rate-limit (the 逆鳞), transferred 6 overlapping full-season packs, deleted the LARGER/better files, and left libraries corrupted. DO NOT be that agent.
+⚡ FAST-PATH EFFICIENCY: Start directly with inspectTargetDir or prefetched candidates (when provided) when the rules above cover your situation. Never repeat identical readSkill calls for a section already in your context, and batch read-only inspection calls in the same turn to minimize round-trip latency.`;
 }
 
 /**

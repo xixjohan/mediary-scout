@@ -21,13 +21,18 @@ describe("parseOrganizeRequestBody", () => {
     expect(parsed.seasonNumber).toBeUndefined();
   });
 
-  it("seasonNumber 在场时必须是正整数", () => {
+  it("seasonNumber 在场时必须是非负整数（允许 0 表示 Specials/OVA）", () => {
+    expect(parseOrganizeRequestBody({ tmdbId: 1396, seasonNumber: 0 })).toEqual({
+      ok: true,
+      tmdbId: 1396,
+      seasonNumber: 0,
+    });
     expect(parseOrganizeRequestBody({ tmdbId: 1396, seasonNumber: 1 })).toEqual({
       ok: true,
       tmdbId: 1396,
       seasonNumber: 1,
     });
-    for (const bad of [0, -1, 1.5, "1", null, true, {}]) {
+    for (const bad of [-1, 1.5, "1", null, true, {}]) {
       expect(parseOrganizeRequestBody({ tmdbId: 1396, seasonNumber: bad }).ok).toBe(false);
     }
   });

@@ -10,6 +10,7 @@ import {
   removeStrmFile,
   safeDirSegments,
   safeStem,
+  shouldRewriteSignedPlayUrl,
   writeStrmFile,
 } from "./strm-writer.js";
 
@@ -78,6 +79,51 @@ describe("strm-writer", () => {
     expect(fs.existsSync(strmPath)).toBe(false);
     // SubDir should have been cleaned up because it was empty
     expect(fs.existsSync(path.join(base, "Movies", "SubDir"))).toBe(false);
+  });
+
+  it("stops empty-directory cleanup strictly inside stopRootDir", async () => {
+    const base = makeTempDir();
+    const stopRoot = path.join(base, "strm-root");
+    const strmPath = path.join(stopRoot, "Movies", "SubDir", "Movie.strm");
+
+    await writeStrmFile({
+      targetFilePath: strmPath,
+      playUrl: "http://192.168.1.100:3000/api/strm/play/cs_1/f1",
+    });
+
+    const removed = await removeStrmFile(strmPath, true, stopRoot);
+    expect(removed).toBe(true);
+    expect(fs.existsSync(path.join(stopRoot, "Movies", "SubDir"))).toBe(false);
+    expect(fs.existsSync(path.join(stopRoot, "Movies"))).toBe(false);
+    // stopRoot itself must NEVER be deleted
+    expect(fs.existsSync(stopRoot)).toBe(true);
+  });
+
+  it("writes .strm files atomically without leaving temp sibling files", async () => {
+    const base = makeTempDir();
+    const strmPath = path.join(base, "atomic.strm");
+    await writeStrmFile({ targetFilePath: strmPath, playUrl: "http://host/1" });
+    await writeStrmFile({ targetFilePath: strmPath, playUrl: "http://host/2" });
+
+    expect(fs.readdirSync(base)).toEqual(["atomic.strm"]);
+    expect(fs.readFileSync(strmPath, "utf8")).toBe("http://host/2\n");
+  });
+
+  it("shouldRewriteSignedPlayUrl skips rewriting unchanged signed URLs with ample TTL", () => {
+    const now = 1_700_000_000;
+    const target = "https://media.example.com/api/strm/play/task_1/file_1?name=Movie.mkv";
+    const fresh = `${target}&token=abc123&exp=${now + 86_400 * 60}`;
+    const expiring = `${target}&token=abc123&exp=${now + 3_600}`;
+    const unsigned = target;
+    const wrongHost = `https://other.example.com/api/strm/play/task_1/file_1?name=Movie.mkv&token=abc123&exp=${now + 86_400 * 60}`;
+    const wrongName = `https://media.example.com/api/strm/play/task_1/file_1?name=Other.mkv&token=abc123&exp=${now + 86_400 * 60}`;
+
+    expect(shouldRewriteSignedPlayUrl(fresh, target, 86_400 * 30, now)).toBe(false);
+    expect(shouldRewriteSignedPlayUrl(expiring, target, 86_400 * 30, now)).toBe(true);
+    expect(shouldRewriteSignedPlayUrl(unsigned, target, 86_400 * 30, now)).toBe(true);
+    expect(shouldRewriteSignedPlayUrl(wrongHost, target, 86_400 * 30, now)).toBe(true);
+    expect(shouldRewriteSignedPlayUrl(wrongName, target, 86_400 * 30, now)).toBe(true);
+    expect(shouldRewriteSignedPlayUrl("not-a-url", target, 86_400 * 30, now)).toBe(true);
   });
 
   it("generates signed play URL and verifies HMAC token signature and expiration", () => {

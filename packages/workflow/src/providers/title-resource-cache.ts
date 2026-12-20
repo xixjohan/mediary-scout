@@ -15,10 +15,16 @@
  * The clock is injected so the TTL is tested without sleeping, and so the real
  * endpoint can share one cache across requests.
  */
+import { BoundedTtlMap } from "@media-track/shared";
+
+const DEFAULT_MAX_ENTRIES = 500;
+
 export interface TitleResourceCacheOptions<T> {
   /** Injectable clock (ms since epoch). Tests drive it; prod passes Date.now. */
   now: () => number;
   ttlMs: number;
+  /** Maximum cached entries before LRU eviction (default 500). */
+  maxEntries?: number | undefined;
   /**
    * How to read an entry's id. Generic over the stored value so the same cache
    * serves both halves of the criterion: `get` returns what the response body
@@ -29,15 +35,20 @@ export interface TitleResourceCacheOptions<T> {
 }
 
 export class TitleResourceCache<T = unknown> {
-  private readonly entries = new Map<
+  private readonly entries: BoundedTtlMap<
     string,
-    { values: readonly T[]; storedAtMs: number; snapshotId?: string | undefined }
-  >();
+    { values: readonly T[]; snapshotId?: string | undefined }
+  >;
 
   constructor(private readonly options: TitleResourceCacheOptions<T>) {
     if (!Number.isFinite(options.ttlMs) || options.ttlMs <= 0) {
       throw new Error("TitleResourceCache: ttlMs must be a positive number");
     }
+    this.entries = new BoundedTtlMap({
+      maxEntries: options.maxEntries ?? DEFAULT_MAX_ENTRIES,
+      ttlMs: options.ttlMs,
+      now: options.now,
+    });
   }
 
   /**
@@ -51,29 +62,17 @@ export class TitleResourceCache<T = unknown> {
   /** Fresh values, or null when absent/expired. Expired entries are evicted. */
   get(key: string): readonly T[] | null {
     const entry = this.entries.get(key);
-    if (entry === undefined) return null;
-    if (this.isExpired(entry)) {
-      this.entries.delete(key);
-      return null;
-    }
-    return entry.values;
+    return entry === undefined ? null : entry.values;
   }
 
   /** Read the authoritative persisted snapshotId associated with a fresh cache entry. */
   getSnapshotId(key: string): string | undefined {
-    const entry = this.entries.get(key);
-    if (entry === undefined) return undefined;
-    if (this.isExpired(entry)) {
-      this.entries.delete(key);
-      return undefined;
-    }
-    return entry.snapshotId;
+    return this.entries.get(key)?.snapshotId;
   }
 
   put(key: string, values: readonly T[], snapshotId?: string): void {
     this.entries.set(key, {
       values: [...values],
-      storedAtMs: this.options.now(),
       ...(snapshotId === undefined ? {} : { snapshotId }),
     });
   }
@@ -94,9 +93,5 @@ export class TitleResourceCache<T = unknown> {
    */
   get size(): number {
     return this.entries.size;
-  }
-
-  private isExpired(entry: { storedAtMs: number }): boolean {
-    return this.options.now() - entry.storedAtMs >= this.options.ttlMs;
   }
 }

@@ -118,6 +118,7 @@ export const ROUTE_PERMISSION_TABLE: Record<string, string | readonly string[]> 
   "titles/organize": "storage:organize",
   "titles/organize/unrecognized": "storage:organize",
   "titles/resources": "media:search",
+  "poster": "media:search",
   "titles/resources/inspect": "media:search",
   "titles/resources/link": "media:search",
   "titles/subscription-policy": "media:subscribe",
@@ -153,4 +154,4 @@ export const ROUTE_PERMISSION_TABLE: Record<string, string | readonly string[]> 
  * 已接线端点数。**只增不减**：新增接线要显式改这个数字，从而在评审里被迫看一遍
  * 「新接的这条是不是该给的权限」。这也是本表分批复盘的进度指针。
  */
-export const WIRED_ROUTE_COUNT = 104;
+export const WIRED_ROUTE_COUNT = 105;

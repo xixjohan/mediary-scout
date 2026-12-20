@@ -189,11 +189,20 @@ export class RealStorageV2 implements StorageV2 {
     }
     const { operationId, refusal } = this.registerTransfer(candidate, input.intoDirectoryId);
     if (refusal) return refusal;
-    const attempt = await this.executor.transfer({
-      workflowRunId: this.workflowRunId,
-      directoryId: input.intoDirectoryId,
-      candidate,
-    });
+    let attempt: TransferAttempt;
+    try {
+      attempt = await this.executor.transfer({
+        workflowRunId: this.workflowRunId,
+        directoryId: input.intoDirectoryId,
+        candidate,
+      });
+    } catch (error) {
+      if (operationId) {
+        const status: OperationStatus = isBrandStorageAuthError(error) ? "account_blocked" : "unknown";
+        this.operations?.finish(operationId, status, []);
+      }
+      throw error;
+    }
     this.recordedAttempts.push(attempt);
     if (operationId) {
       this.operations?.finish(operationId, operationStatusFromAttempt(attempt), attempt.materializedFileIds);

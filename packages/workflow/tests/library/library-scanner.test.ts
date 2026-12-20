@@ -186,4 +186,206 @@ describe("MediaLibraryScanner", () => {
     // 验证重入保护
     expect(scanner.isBindingRunning(binding.id)).toBe(false);
   });
+
+  it("should escape regex metacharacters in excludeKeywords, tighten subtitle boundaries, hash episodeIds/snapshots, and negative-cache failed TMDB lookups", async () => {
+    const lib = repo.createLibrary({
+      accountId: "acct_default",
+      name: "综合库",
+      libraryType: "movie",
+    });
+
+    const binding = repo.createPathBinding({
+      libraryId: lib.id,
+      storageId: "pan115_mock",
+      remoteFolderId: "cid_root",
+      remotePath: "/电影",
+      minFileSizeMb: 50,
+      excludeKeywords: ["[sample]+(v2)?"],
+    });
+
+    const baseListing = {
+      storageId: "pan115_mock",
+      provider: "pan115",
+      currentDirectoryId: "cid_root",
+      currentDirectoryName: "Root",
+      folderCount: 0,
+      fileCount: 5,
+      totalSizeBytes: 0,
+      breadcrumbs: [],
+      rootCid: null,
+      moviesCid: null,
+      tvCid: null,
+      animeCid: null,
+    };
+
+    const mockFileManager: DriveFileManager = {
+      listDirectory: async (): Promise<DriveDirectoryListing> => ({
+        ...baseListing,
+        items: [
+          {
+            id: "alpha_SAME6X",
+            name: "Movie.mkv",
+            isFolder: false,
+            sizeBytes: 500 * 1024 * 1024,
+            extension: ".mkv",
+            updatedAt: "2026-10-01",
+            type: "video",
+          },
+          {
+            id: "beta_SAME6X",
+            name: "Movie 2.mkv",
+            isFolder: false,
+            sizeBytes: 500 * 1024 * 1024,
+            extension: ".mkv",
+            updatedAt: "2026-10-01",
+            type: "video",
+          },
+          {
+            id: "gamma_excl",
+            name: "Excluded.[sample]+(v2)?.mkv",
+            isFolder: false,
+            sizeBytes: 500 * 1024 * 1024,
+            extension: ".mkv",
+            updatedAt: "2026-10-01",
+            type: "video",
+          },
+          {
+            id: "sub_m1",
+            name: "Movie.zh-CN.ass",
+            isFolder: false,
+            sizeBytes: 50 * 1024,
+            extension: ".ass",
+            updatedAt: "2026-10-01",
+            type: "subtitle",
+          },
+          {
+            id: "sub_m2",
+            name: "Movie 2.ass",
+            isFolder: false,
+            sizeBytes: 50 * 1024,
+            extension: ".ass",
+            updatedAt: "2026-10-01",
+            type: "subtitle",
+          },
+        ],
+        totalCount: 5,
+      }),
+      renameItem: async () => {},
+      moveItems: async () => ({ movedCount: 1 }),
+      copyItems: async () => ({ copiedCount: 1 }),
+      deleteItems: async () => ({ deletedCount: 1 }),
+      createFolder: async () => ({ id: "cid_new", name: "new" }),
+    };
+
+    const metadataCalls: string[] = [];
+    const scanner = new MediaLibraryScanner({
+      repo,
+      getFileManager: async () => mockFileManager,
+      searchMetadata: async (query) => {
+        metadataCalls.push(query);
+        return null;
+      },
+    });
+
+    const result = await scanner.scanBinding(binding.id);
+    // Excluded.[sample]+(v2)?.mkv must be excluded without throwing RegExp SyntaxError
+    expect(result.ingestedEpisodes).toBe(2);
+
+    const snapshot = repo.getScanSnapshot(binding.id, "cid_root");
+    expect(snapshot?.lastModifiedHash).toMatch(/^[a-f0-9]{64}$/);
+
+    const allEpisodes = repo.listEpisodesByBinding(binding.id);
+    expect(allEpisodes).toHaveLength(2);
+    // Distinct deterministic hashed episodeIds even though file.id ends with identical 6 chars
+    expect(new Set(allEpisodes.map((e) => e.id)).size).toBe(2);
+
+    const movieEp = allEpisodes.find((e) => e.fileName === "Movie.mkv")!;
+    expect(movieEp.subtitles.map((s) => s.title)).toEqual(["Movie.zh-CN.ass"]);
+
+    const movie2Ep = allEpisodes.find((e) => e.fileName === "Movie 2.mkv")!;
+    expect(movie2Ep.subtitles.map((s) => s.title)).toEqual(["Movie 2.ass"]);
+
+    // Negative cache: repeated unmatched titles should only query searchMetadata once per key
+    const dupLib = repo.createLibrary({
+      accountId: "acct_default",
+      name: "剧集未匹配库",
+      libraryType: "tv",
+    });
+    const dupBinding = repo.createPathBinding({
+      libraryId: dupLib.id,
+      storageId: "pan115_dup",
+      remoteFolderId: "cid_dup",
+      remotePath: "/剧集",
+      minFileSizeMb: 50,
+    });
+    metadataCalls.length = 0;
+    const dupScanner = new MediaLibraryScanner({
+      repo,
+      getFileManager: async () => ({
+        ...mockFileManager,
+        listDirectory: async (folderId?: string): Promise<DriveDirectoryListing> => {
+          if (!folderId || folderId === "cid_dup") {
+            return {
+              ...baseListing,
+              storageId: "pan115_dup",
+              currentDirectoryId: "cid_dup",
+              items: [
+                {
+                  id: "cid_unknown_show",
+                  name: "UnknownShow (2024)",
+                  isFolder: true,
+                  sizeBytes: 0,
+                  extension: "",
+                  updatedAt: "2026-10-01",
+                  type: "folder",
+                },
+              ],
+              totalCount: 1,
+            };
+          }
+          return {
+            ...baseListing,
+            storageId: "pan115_dup",
+            currentDirectoryId: "cid_unknown_show",
+            items: [
+              {
+                id: "dup_e1",
+                name: "UnknownShow.S01E01.mkv",
+                isFolder: false,
+                sizeBytes: 300 * 1024 * 1024,
+                extension: ".mkv",
+                updatedAt: "2026-10-01",
+                type: "video",
+              },
+              {
+                id: "dup_e2",
+                name: "UnknownShow.S01E02.mkv",
+                isFolder: false,
+                sizeBytes: 300 * 1024 * 1024,
+                extension: ".mkv",
+                updatedAt: "2026-10-01",
+                type: "video",
+              },
+              {
+                id: "dup_e3",
+                name: "UnknownShow.S01E03.mkv",
+                isFolder: false,
+                sizeBytes: 300 * 1024 * 1024,
+                extension: ".mkv",
+                updatedAt: "2026-10-01",
+                type: "video",
+              },
+            ],
+            totalCount: 3,
+          };
+        },
+      }),
+      searchMetadata: async (query) => {
+        metadataCalls.push(query);
+        return null;
+      },
+    });
+    await dupScanner.scanBinding(dupBinding.id);
+    expect(metadataCalls).toHaveLength(1);
+  });
 });

@@ -164,17 +164,9 @@ describe("runQueuedMovieAcquisition — the Jev prefilter reaches the engine", (
       now: fixedNow,
     });
     const storage = new FakeStorageExecutor();
-    const movieDir = await storage.createDirectory({ name: `${title.title} (${title.year})`, parentId: "movies_root" });
-    storage.seedDirectoryFiles(movieDir, [
-      {
-        id: "oppen_v",
-        storageDirectoryId: movieDir,
-        name: "Oppenheimer.2023.mkv",
-        sizeBytes: 8_000_000_000,
-        episodeCode: null,
-        providerFileId: "oppen_v",
-      },
-    ]);
+    await storage.createDirectory({ name: `${title.title} (${title.year})`, parentId: "movies_root" });
+    // Keep movieDir empty so preflight does not short-circuit an already-present
+    // Oppenheimer.2023.mkv (now correctly recognized as the main feature, not an OP extra).
 
     const seen: JevJudgeInput[] = [];
     const jevJudge: JevJudge = {
@@ -217,10 +209,7 @@ describe("runQueuedMovieAcquisition — agent memory reaches the engine", () => 
     });
     await queueMovieAcquisition({ title, keyword: "奥本海默 4K", repository, createWorkflowRunId: () => "run_mem_movie", now: fixedNow });
     const storage = new FakeStorageExecutor();
-    const movieDir = await storage.createDirectory({ name: `${title.title} (${title.year})`, parentId: "movies_root" });
-    storage.seedDirectoryFiles(movieDir, [
-      { id: "oppen_v", storageDirectoryId: movieDir, name: "Oppenheimer.2023.mkv", sizeBytes: 8_000_000_000, episodeCode: null, providerFileId: "oppen_v" },
-    ]);
+    await storage.createDirectory({ name: `${title.title} (${title.year})`, parentId: "movies_root" });
     const systems: string[] = [];
     const inner = inspectAndMarkModel();
     const model = new MockLanguageModelV3({
@@ -247,10 +236,7 @@ describe("runQueuedMovieAcquisition — memory is tagged with the run's concrete
     const title = movieTitle();
     await queueMovieAcquisition({ title, keyword: "奥本海默 4K", repository, createWorkflowRunId: () => "run_mem_drive", now: fixedNow, connectedStorageId: "cs_drive_A" });
     const storage = new FakeStorageExecutor();
-    const movieDir = await storage.createDirectory({ name: `${title.title} (${title.year})`, parentId: "movies_root" });
-    storage.seedDirectoryFiles(movieDir, [
-      { id: "oppen_v", storageDirectoryId: movieDir, name: "Oppenheimer.2023.mkv", sizeBytes: 8_000_000_000, episodeCode: null, providerFileId: "oppen_v" },
-    ]);
+    await storage.createDirectory({ name: `${title.title} (${title.year})`, parentId: "movies_root" });
     const inner = inspectAndMarkModel();
     let wrote = false;
     const model = new MockLanguageModelV3({
@@ -294,10 +280,7 @@ describe("runQueuedMovieAcquisition — agent memory off switch", () => {
     });
     await queueMovieAcquisition({ title, keyword: "奥本海默 4K", repository, createWorkflowRunId: () => "run_mem_off", now: fixedNow });
     const storage = new FakeStorageExecutor();
-    const movieDir = await storage.createDirectory({ name: `${title.title} (${title.year})`, parentId: "movies_root" });
-    storage.seedDirectoryFiles(movieDir, [
-      { id: "oppen_v", storageDirectoryId: movieDir, name: "Oppenheimer.2023.mkv", sizeBytes: 8_000_000_000, episodeCode: null, providerFileId: "oppen_v" },
-    ]);
+    await storage.createDirectory({ name: `${title.title} (${title.year})`, parentId: "movies_root" });
     const systems: string[] = [];
     const inner = inspectAndMarkModel();
     const model = new MockLanguageModelV3({

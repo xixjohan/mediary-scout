@@ -187,18 +187,26 @@ export function StrmRecordsDialog({
                           />
                         </div>
                       )}
-                      <div
-                        style={{
-                          fontSize: "0.75rem",
-                          color: "#aaa",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                        title={r.currentStepMessage || r.errorMessage || ""}
-                      >
-                        {r.currentStepMessage || (r.errorMessage ? `错误: ${r.errorMessage}` : "-")}
-                      </div>
+                      {(() => {
+                        const isFailedWithError = r.status === "failed" && Boolean(r.errorMessage);
+                        const detailMessage = isFailedWithError
+                          ? `错误: ${r.errorMessage}`
+                          : r.currentStepMessage || (r.errorMessage ? `错误: ${r.errorMessage}` : "-");
+                        return (
+                          <div
+                            style={{
+                              fontSize: "0.75rem",
+                              color: isFailedWithError ? "#f87171" : "#aaa",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                            title={detailMessage}
+                          >
+                            {detailMessage}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td style={{ padding: "0.6rem 0.8rem", color: "#ddd" }}>
                       {r.scannedCount} / +{r.generatedCount} / ~{r.updatedCount} / -{r.removedCount}

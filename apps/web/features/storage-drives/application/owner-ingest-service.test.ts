@@ -137,6 +137,14 @@ describe("searchOwnerIngestCandidates", () => {
     if (second.kind !== "ok") return;
     expect(second.result.cached).toBe(true);
     expect(mockProvider.search).not.toHaveBeenCalled();
+
+    // 推进注入时钟超过 30 分钟后，BoundedTtlMap 应按注入时钟过期并重新查源。
+    clock.now = "2026-11-17T00:31:00.000Z";
+    const third = await call();
+    expect(third.kind).toBe("ok");
+    if (third.kind !== "ok") return;
+    expect(third.result.cached).toBe(false);
+    expect(mockProvider.search).toHaveBeenCalledTimes(1);
   });
 
   it("源抛错时退还冷却额度（用户不该因我们的故障被罚 60 秒）", async () => {

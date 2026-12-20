@@ -417,17 +417,14 @@ describe("handleWorkflowRunFailure — 免费档失败文案（isFreeLlmPreset �
     });
     const report = save.mock.calls[0]![0].notifications[0]?.report;
     expect(report?.lines[0]).not.toContain("Kilo");
-    // Copilot r5 M：BYO 的 LLM 429 不再进退避（HTTP 状态判定是免费池专属），
-    // count=3 也不会出现「已自动重试」措辞 —— agnostic 的「获取失败」。
-    expect(report?.lines[0]).toBe("获取失败");
+    // BYO models now also get HTTP 429/503/520 transient retry/backoff, while keeping
+    // vendor-agnostic failure copy when retries are exhausted.
+    expect(report?.lines[0]).toBe("网络中断,已自动重试 3 次仍失败");
   });
 
-  // ---- Copilot r5 M：HTTP 状态退避收窄为「免费预设 × LLM 类错误」专属 ----
-  //
-  // 免费池 429/5xx 的退避重排是免费档专属恢复策略（spec：已配置 DB/env 的
-  // 用户行为不变）。BYO 与非 LLM（网盘/搜索源）的 429/5xx 维持既有保守连接
-  // 类分类 —— 不重排，直接终止失败。
-  it("BYO model + the SAME numeric LLM 429 → NOT requeued (legacy behavior, spec 承诺不变)", async () => {
+  // HTTP 429/503/520 transient retry/backoff applies to ALL configured LLM models
+  // (free preset AND BYO), while non-LLM upstream errors stay excluded.
+  it("BYO model + numeric LLM 429 → auto_requeued with backoff", async () => {
     const save = vi.fn(async (_input: PersistWorkflowRunSnapshotInput) => {});
     const out = await handleWorkflowRunFailure({
       claimed: snapshot(),
@@ -436,10 +433,35 @@ describe("handleWorkflowRunFailure — 免费档失败文案（isFreeLlmPreset �
       now,
       llmConfig: { baseURL: "https://api.deepseek.com/v1", modelId: "deepseek-chat" },
     });
-    expect(out.status).toBe("failed");
+    expect(out.status).toBe("auto_requeued");
     const saved = save.mock.calls[0]![0];
-    expect(saved.workflowRun.status).toBe("failed");
-    expect(saved.workflowRun.autoRequeueCount).toBeUndefined();
+    expect(saved.workflowRun.status).toBe("queued");
+    expect(saved.workflowRun.autoRequeueCount).toBe(1);
+    expect(saved.notifications[0]?.report?.lines.join("\n")).not.toContain("Kilo");
+  });
+
+  it("BYO model + HTTP 520 gateway error → auto_requeued with backoff", async () => {
+    const save = vi.fn(async (_input: PersistWorkflowRunSnapshotInput) => {});
+    const out = await handleWorkflowRunFailure({
+      claimed: snapshot(),
+      error: new Error("HTTP 520 from gateway"),
+      repository: { saveWorkflowRunSnapshot: save },
+      now,
+      llmConfig: { baseURL: "https://api.deepseek.com/v1", modelId: "deepseek-chat" },
+    });
+    expect(out.status).toBe("auto_requeued");
+    expect(save.mock.calls[0]![0].workflowRun.autoRequeueCount).toBe(1);
+  });
+
+  it("omitted notificationTrigger on scheduled type3_monitor defaults to 'scheduled' (not 'user')", async () => {
+    const save = vi.fn(async (_input: PersistWorkflowRunSnapshotInput) => {});
+    await handleWorkflowRunFailure({
+      claimed: snapshot({ kind: "type3_monitor", auditEvents: [] }),
+      error: new Error("boom"),
+      repository: { saveWorkflowRunSnapshot: save },
+      now,
+    });
+    expect(save.mock.calls[0]![0].notifications[0]?.trigger).toBe("scheduled");
   });
 
   it("free preset + a NON-LLM 5xx (brand error carrying statusCode 503) → NOT requeued", async () => {
@@ -513,7 +535,7 @@ describe("handleWorkflowRunFailure — 免费档失败文案（isFreeLlmPreset �
     expect(saved.workflowRun.autoRequeueCount).toBeUndefined();
   });
 
-  it("BYO model + message-only 'Request failed with status code 429' → NOT requeued（回归，spec 承诺不变）", async () => {
+  it("BYO model + message-only 'Request failed with status code 429' → auto_requeued", async () => {
     const save = vi.fn(async (_input: PersistWorkflowRunSnapshotInput) => {});
     const out = await handleWorkflowRunFailure({
       claimed: snapshot(),
@@ -522,10 +544,10 @@ describe("handleWorkflowRunFailure — 免费档失败文案（isFreeLlmPreset �
       now,
       llmConfig: { baseURL: "https://api.deepseek.com/v1", modelId: "deepseek-chat" },
     });
-    expect(out.status).toBe("failed");
+    expect(out.status).toBe("auto_requeued");
     const saved = save.mock.calls[0]![0];
-    expect(saved.workflowRun.status).toBe("failed");
-    expect(saved.workflowRun.autoRequeueCount).toBeUndefined();
+    expect(saved.workflowRun.status).toBe("queued");
+    expect(saved.workflowRun.autoRequeueCount).toBe(1);
   });
 
   it("connection-class (fetch failed) stays requeued for ANY tier (regression, 旧行为不变)", async () => {

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ResourceCandidate, ResourceSnapshot, ResourceType } from "../domain/domain.js";
 import type { ResourceProvider } from "../domain/ports.js";
-import { normalizeResourceType } from "./pansou-provider.js";
+import { normalizeCandidateUrlKey, normalizeResourceType } from "./pansou-provider.js";
 import {
   classifySourceFailure,
   mergeSourceHealth,
@@ -165,17 +165,21 @@ export class HaisouResourceProvider implements ResourceProvider {
 
     const items = asArray(asRecord(envelope["result"])["items"]);
     const candidates: ResourceCandidate[] = [];
+    const seenUrls = new Set<string>();
     let index = 0;
     for (const item of items) {
       const row = asRecord(item);
       const platform = stringValue(row["platform"]).toLowerCase();
       if (!ALL_PLATFORMS.includes(platform as (typeof ALL_PLATFORMS)[number])) continue;
-      const url = stringValue(row["shareUrl"]);
+      const url = stringValue(row["shareUrl"]).trim();
       if (!url) continue;
       // Trust the URL shape over the declared platform, exactly like PanSou does.
       const type = normalizeResourceType(platform, url);
       if (!type) continue;
       if (this.allowedTypes && !this.allowedTypes.includes(type)) continue;
+      const urlKey = normalizeCandidateUrlKey(url);
+      if (seenUrls.has(urlKey)) continue;
+      seenUrls.add(urlKey);
       candidates.push({
         id: `${snapshotId}:${index}`,
         snapshotId,

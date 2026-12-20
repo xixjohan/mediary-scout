@@ -21,6 +21,41 @@ describe("version-ranker", () => {
     expect(isExtraOrSample("main-feature.mp4", 2 * 1024 * 1024 * 1024)).toBe(false);
   });
 
+  it("does not misclassify movie/release titles containing op/ed/cm/pv/menu substrings as extras", () => {
+    const safeNames = [
+      "Oppenheimer.2023.2160p.UHD.BluRay.mkv",
+      "Top.Gun.Maverick.2022.1080p.BluRay.mkv",
+      "Lord.of.the.Rings.Extended.Edition.mkv",
+      "Star.Wars.Remastered.1080p.mkv",
+      "Watchmen.Unrated.Cut.mkv",
+      "Breaking.Bad.Completed.Series.mkv",
+      "Directed.by.Nolan.mkv",
+      "Limited.Edition.1080p.mkv",
+      "A.New.Hope.1977.1080p.mkv",
+      "Speed.1994.1080p.mkv",
+    ];
+    for (const name of safeNames) {
+      expect(isExtraOrSample(name, 2 * 1024 * 1024 * 1024), name).toBe(false);
+    }
+
+    const extraNames = [
+      "Show OP1.mkv",
+      "Show.ED2.1080p.mkv",
+      "Anime PV.mp4",
+      "Anime.CM01.mp4",
+      "[Group] Show NCOP.mkv",
+      "[Group] Show NCED.mkv",
+      "Disc.Menu.mkv",
+      "movie.sample.mp4",
+      "movie.trailer.mp4",
+      "Bonus.Featurette.mkv",
+      "Show SP01.mkv",
+    ];
+    for (const name of extraNames) {
+      expect(isExtraOrSample(name, 2 * 1024 * 1024 * 1024), name).toBe(true);
+    }
+  });
+
   it("scores media files with preference for 4K / REMUX / HDR", () => {
     const score4k = scoreMediaFile("The.Movie.2026.2160p.UHD.REMUX.HEVC.DV.Atmos.mkv", 30 * 1024 * 1024 * 1024, "4K");
     const score1080p = scoreMediaFile("The.Movie.2026.1080p.BluRay.x264.DDP5.1.mkv", 8 * 1024 * 1024 * 1024, "4K");

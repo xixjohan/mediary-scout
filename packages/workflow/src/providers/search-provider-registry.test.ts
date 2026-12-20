@@ -201,4 +201,27 @@ describe("SearchProviderRegistry — FSM 状态机熔断器与 SingleFlight", ()
     expect(res1.candidates).toEqual(res2.candidates);
     expect(res2.candidates).toEqual(res3.candidates);
   });
+
+  it("sourceHealth 为 unreachable 或 protocol_error 时同样计入失败并触发熔断", async () => {
+    const registry = new SearchProviderRegistry({
+      strategy: "parallel",
+      circuitFailureThreshold: 2,
+      circuitCoolDownMs: 1000,
+    });
+    const fakeDown = new MockProvider("fake-down", async (kw) => ({
+      id: "s_down",
+      provider: "fake-down",
+      keyword: kw,
+      candidates: [],
+      createdAt: new Date().toISOString(),
+      sourceHealth: { status: "unreachable", unhealthySources: ["fake-down"] },
+    }));
+    registry.registerProvider({ id: "fake-down", name: "fake-down", provider: fakeDown });
+
+    await registry.search({ keyword: "a" });
+    await registry.search({ keyword: "b" });
+    expect(registry.getProvider("fake-down")?.circuit.status).toBe("circuit_open");
+    await registry.search({ keyword: "c" });
+    expect(fakeDown.callCount).toBe(2);
+  });
 });

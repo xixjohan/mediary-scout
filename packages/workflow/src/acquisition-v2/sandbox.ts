@@ -16,6 +16,7 @@ import { isExtraVideoName, movieCandidateRejection } from "./movie-admission.js"
 import { animeSearchTabooWarnings, type SearchProfile } from "./search-profile.js";
 import type { AuditEvent, TransferOutcome } from "../domain.js";
 import { isMergedSourceEvidenceUsable } from "../domain/resource-source-health.js";
+import { LazyStagingHandle } from "./sandbox-staging-handle.js";
 import { verifiedSeasonInventory, type VerifiedInventorySink } from "./verified-inventory.js";
 import {
   PRESEARCH_RETRY_DELAY_MS,
@@ -81,6 +82,8 @@ export interface TaskSandboxOptions {
   /** Scoped storage + the staging handle this task may transfer into. */
   storage?: StorageV2;
   stagingDirectoryId?: string;
+  /** Optional lazy creator invoked right before the first staging write (transfer/subtitle). */
+  ensureStagingDirectory?: () => Promise<string>;
   /** TV/anime: season number -> scoped Season directory. A multi-season / complete-
    *  series pack's files are distributed across these per season (§2 targetSeasons +
    *  moveToSeason(fileIds, season); architecture §Multi-season; permission-audit 105/209). */
@@ -266,7 +269,8 @@ export class TaskSandbox {
   private readonly searchBudget: number;
   private readonly presearchRetryDelayMs: number;
   private readonly storage: StorageV2 | undefined;
-  private readonly stagingDirectoryId: string | undefined;
+  private readonly stagingHandle: LazyStagingHandle;
+  private get stagingDirectoryId(): string | undefined { return this.stagingHandle.id; }
   /** TV: season number -> scoped Season directory (multi-season distribution). */
   private readonly seasonDirs: Map<number, string>;
   /** A movie task's one target directory (movies have no seasons). */
@@ -379,7 +383,7 @@ export class TaskSandbox {
     this.presearchRetryDelayMs = options.presearchRetryDelayMs ?? PRESEARCH_RETRY_DELAY_MS;
     this.softThreshold = this.subtitleFallback ? MOVIE_SEARCH_SOFT_THRESHOLD : undefined;
     this.storage = options.storage;
-    this.stagingDirectoryId = options.stagingDirectoryId;
+    this.stagingHandle = new LazyStagingHandle(options.stagingDirectoryId, options.ensureStagingDirectory);
     this.profile = options.searchProfile;
     this.seasonDirs = new Map(
       Object.entries(options.targetSeasonDirectoryIds ?? {}).map(([season, id]) => [Number(season), id]),
@@ -841,25 +845,21 @@ export class TaskSandbox {
   /** Read-only full raw tree of THIS task's staging handle — the agent's
    *  "看现场" surface. Returns everything (no top-N slicing, §11) so the agent
    *  judges identity/dupes/extras from real files, not a summary. */
+  private ensureStagingId(): Promise<string> { return this.stagingHandle.ensure(); }
+
   async inspectStaging(): Promise<SimTreeFile[]> {
-    if (!this.storage || !this.stagingDirectoryId) {
-      throw new Error("SANDBOX: no storage/staging handle configured");
-    }
-    return this.listTreeOf(this.stagingDirectoryId);
+    if (!this.storage || !this.stagingHandle.configured) throw new Error("SANDBOX: no storage/staging handle configured");
+    return this.stagingDirectoryId ? this.listTreeOf(this.stagingDirectoryId) : [];
   }
 
-  /** Read-only list of the wrapper subdirectories currently in staging.
-   *  Not on the agent toolset (the agent works from inspectStaging's flat tree
-   *  and wipes leftovers with discardStaging); kept for tests / hands-on debug. */
+  /** Read-only list of wrapper subdirectories currently in staging. */
   async inspectStagingDirs(): Promise<Array<{ id: string; path: string }>> {
-    if (!this.storage || !this.stagingDirectoryId) {
-      throw new Error("SANDBOX: no storage/staging handle configured");
-    }
-    return this.storage.listSubdirectories(
-      this.stagingListDepth === undefined
-        ? { directoryId: this.stagingDirectoryId }
-        : { directoryId: this.stagingDirectoryId, maxDepth: this.stagingListDepth },
-    );
+    if (!this.storage || !this.stagingHandle.configured) throw new Error("SANDBOX: no storage/staging handle configured");
+    if (!this.stagingDirectoryId) return [];
+    const args = this.stagingListDepth === undefined
+      ? { directoryId: this.stagingDirectoryId }
+      : { directoryId: this.stagingDirectoryId, maxDepth: this.stagingListDepth };
+    return this.storage.listSubdirectories(args);
   }
 
   /** Read-only full raw tree of a scoped target directory — ground truth for what
@@ -888,9 +888,7 @@ export class TaskSandbox {
    *  snapshot observed in THIS task (no stale/raw ids) — the agent can never
    *  transfer-and-run; the real landing is handed back for it to judge. */
   async transferCandidate(input: { snapshotId: string; candidateId: string }): Promise<TransferToolResult> {
-    if (!this.storage || !this.stagingDirectoryId) {
-      throw new Error("SANDBOX: no storage/staging handle configured for transfers");
-    }
+    if (!this.storage || !this.stagingHandle.configured) throw new Error("SANDBOX: no storage/staging handle configured for transfers");
     if (this.isCoverageMet()) {
       throw new Error(
         `SANDBOX_COVERAGE_ALREADY_MET: every needed item (${this.need.join(",")}) is obtained; no further transfers`,
@@ -927,11 +925,12 @@ export class TaskSandbox {
     const held = this.reserveSubmission(input.candidateId);
     if (held) throw new Error(sameLinkError(input.candidateId, held));
     this.transferAttempted = true;
+    const stagingId = await this.ensureStagingId();
     let attempt;
     try {
       attempt = await this.storage.transferCandidate({
         candidateId: input.candidateId,
-        intoDirectoryId: this.stagingDirectoryId,
+        intoDirectoryId: stagingId,
       });
     } catch (error) {
       // The submit may have reached the drive before the connection dropped.
@@ -943,7 +942,7 @@ export class TaskSandbox {
       this.recordMaterialized(input.candidateId, attempt.materializedFileIds);
     }
     this.settleSubmission(input.candidateId, attempt.materializedFileIds.length > 0);
-    const staging = await this.listTreeOf(this.stagingDirectoryId);
+    const staging = await this.listTreeOf(stagingId);
     // A systemic block ONLY when nothing actually landed — a provider can mark an
     // attempt failed yet materialize files (e.g. quark); the truth is the landing
     // point (staging / materializedFileIds), not the status flag.
@@ -974,9 +973,7 @@ export class TaskSandbox {
     attempts: TransferEvidence[];
     systemicBlock?: { reason: string };
   }> {
-    if (!this.storage || !this.stagingDirectoryId) {
-      throw new Error("SANDBOX: no storage/staging handle configured for transfers");
-    }
+    if (!this.storage || !this.stagingHandle.configured) throw new Error("SANDBOX: no storage/staging handle configured for transfers");
     if (this.movieDir === undefined || this.seasonDirs.size > 0) {
       throw new Error(
         "SANDBOX_TRANSFER_UNTIL_LANDED_MOVIE_ONLY: only a movie task may iterate alternative links for one film",
@@ -1028,11 +1025,12 @@ export class TaskSandbox {
         continue;
       }
       this.transferAttempted = true;
+      const stagingId = await this.ensureStagingId();
       let attempt;
       try {
         attempt = await this.storage.transferCandidate({
           candidateId,
-          intoDirectoryId: this.stagingDirectoryId,
+          intoDirectoryId: stagingId,
         });
       } catch (error) {
         this.settleSubmission(candidateId, false);
@@ -1081,7 +1079,7 @@ export class TaskSandbox {
         break;
       }
     }
-    const landed = await this.listTreeOf(this.stagingDirectoryId);
+    const landed = this.stagingDirectoryId ? await this.listTreeOf(this.stagingDirectoryId) : [];
     return { landed, transferredCandidateId, attempts, ...(systemicBlock ? { systemicBlock } : {}) };
   }
 
@@ -1369,8 +1367,10 @@ export class TaskSandbox {
    *  NEVER when staging is also a target dir (the movie flatten-in-place case,
    *  where staging === the movie dir — refused so the film is never nuked). */
   async discardStaging(): Promise<{ removed: string[] }> {
-    if (!this.storage || !this.stagingDirectoryId) {
-      throw new Error("SANDBOX: no storage/staging handle configured");
+    if (!this.storage || !this.stagingHandle.configured) throw new Error("SANDBOX: no storage/staging handle configured");
+    if (!this.stagingDirectoryId) {
+      this.leftoverDiscarded = true;
+      return { removed: [] };
     }
     if (this.allTargetDirIds().includes(this.stagingDirectoryId)) {
       throw new Error(
@@ -2491,7 +2491,8 @@ export class TaskSandbox {
       // 上传优先（不消耗云下载配额）：字幕当前的离线任务路径消耗月度额度且服务端
       // 队列延迟实测 20–60s；秒传路径两者都省。上传不可用时**静默降级**回离线
       // 任务——字幕是软目标，落地方式的变化不能影响视频覆盖，也不值得为它报错。
-      const uploadOutcomes = await landSubtitlesByUpload(this.storage, selected, this.stagingDirectoryId);
+      const stagingId = await this.ensureStagingId();
+      const uploadOutcomes = await landSubtitlesByUpload(this.storage, selected, stagingId);
       const uploadLanded = uploadOutcomes.filter((o) => o.outcome === "landed");
       const uploadDeferred = uploadOutcomes.filter((o) => o.outcome !== "landed");
       for (const outcome of uploadLanded) {
@@ -2503,7 +2504,7 @@ export class TaskSandbox {
           ? []
           : await this.storage.transferSubtitleUrls({
               files: uploadDeferred.map((o) => o.file),
-              intoDirectoryId: this.stagingDirectoryId,
+              intoDirectoryId: stagingId,
             });
       chunksProcessed += 1;
       let landedInChunk = 0;

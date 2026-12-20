@@ -76,8 +76,7 @@ function isFlv(head: Uint8Array): boolean {
 
 /** MPEG-TS：包长 188，首尾同步字节均为 0x47。 */
 function isMpegTs(head: Uint8Array): boolean {
-  if (head.length < 1 || head[0] !== 0x47) return false;
-  return head.length < 189 || head[188] === 0x47;
+  return head.length >= 189 && head[0] === 0x47 && head[188] === 0x47;
 }
 
 /**

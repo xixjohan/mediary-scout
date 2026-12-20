@@ -116,17 +116,28 @@ export class QuarkFileManagerAdapter implements DriveFileManager {
 
   async createFolder(input: { parentId: string; name: string }): Promise<{ id: string; name: string }> {
     const id = await this.client.createFolder({ name: input.name, parentId: input.parentId });
+    if (id) {
+      this.dirCache.setNode(id, { name: input.name, parentId: input.parentId });
+    }
     return { id, name: input.name };
   }
 
   async renameItem(input: { itemId: string; newName: string; isFolder: boolean }): Promise<void> {
     await this.client.renameFile({ fid: input.itemId, name: input.newName });
+    if (input.isFolder) {
+      this.dirCache.invalidate(input.itemId);
+    }
   }
 
   async deleteItems(items: Array<{ id: string; isFolder: boolean; name?: string }>): Promise<{ deletedCount: number }> {
     const fids = items.map((i) => i.id).filter(Boolean);
     if (fids.length > 0) {
       await this.client.deleteFiles(fids);
+      for (const item of items) {
+        if (item.isFolder && item.id) {
+          this.dirCache.invalidate(item.id);
+        }
+      }
     }
     return { deletedCount: fids.length };
   }
@@ -135,6 +146,11 @@ export class QuarkFileManagerAdapter implements DriveFileManager {
     const fids = input.items.map((i) => i.id).filter(Boolean);
     if (fids.length > 0) {
       await this.client.moveFiles({ fids, to: input.targetDirectoryId });
+      for (const item of input.items) {
+        if (item.isFolder && item.id) {
+          this.dirCache.invalidate(item.id);
+        }
+      }
     }
     return { movedCount: fids.length };
   }
@@ -591,6 +607,6 @@ export function createDriveFileManager(opts: DriveFileManagerOptions): DriveFile
     case "guangya":
       return new GuangYaFileManagerAdapter(opts);
     default:
-      return new FakeFileManagerAdapter(opts);
+      throw new Error(`UNSUPPORTED_DRIVE_PROVIDER: unsupported drive provider "${String(opts.provider)}"`);
   }
 }

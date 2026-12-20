@@ -1,6 +1,7 @@
+import { mapWithConcurrency } from "@media-track/shared";
 import { CooldownLimiter } from "./cooldown-limiter.js";
 import type { ResourceCandidate, ResourceSnapshot } from "../domain/domain.js";
-import type { MergedSourceHealth } from "../domain/resource-source-health.js";
+import { PanSouAuthError, type MergedSourceHealth } from "../domain/resource-source-health.js";
 import { toCandidateViews, type ResourceCandidateView } from "./resource-candidate-view.js";
 import { TitleResourceCache } from "./title-resource-cache.js";
 import { buildMergedSearchSnapshot } from "./merged-search-snapshot.js";
@@ -108,15 +109,20 @@ export async function resolveTitleResources(deps: TitleResourceDeps): Promise<Ti
     // Concurrent resolution yields fast progressive chunks without blocking.
     const byId = new Map<string, ResourceCandidateView>();
     const perKeyword: ResourceSnapshot[] = [];
+    const keywordErrors: unknown[] = [];
     let done = 0;
     const total = deps.keywords.length;
 
-    await Promise.all(
-      deps.keywords.map(async (keyword) => {
+    await mapWithConcurrency(deps.keywords, 2, async (keyword) => {
+      try {
         const snapshot = await deps.search({ keyword });
         perKeyword.push(snapshot);
+        const rawViews = toCandidateViews(snapshot.candidates);
+        const filteredViews = deps.filterPreferences
+          ? applyAcquisitionFilters(rawViews, deps.filterPreferences).passed
+          : rawViews;
         const newCandidates: ResourceCandidateView[] = [];
-        for (const view of toCandidateViews(snapshot.candidates)) {
+        for (const view of filteredViews) {
           if (!byId.has(view.candidateId)) {
             byId.set(view.candidateId, view);
             newCandidates.push(view);
@@ -130,12 +136,20 @@ export async function resolveTitleResources(deps: TitleResourceDeps): Promise<Ti
             progress: { done, total, currentKeyword: keyword },
           });
         }
-      }),
-    );
-    const rawViews = [...byId.values()];
-    const views = deps.filterPreferences
-      ? applyAcquisitionFilters(rawViews, deps.filterPreferences).passed
-      : rawViews;
+      } catch (error) {
+        if (error instanceof PanSouAuthError) {
+          throw error;
+        }
+        keywordErrors.push(error);
+        done += 1;
+      }
+    });
+
+    if (perKeyword.length === 0 && keywordErrors.length > 0) {
+      throw keywordErrors[0];
+    }
+
+    const views = [...byId.values()];
     // The ONE snapshot the user actually saw: the ladder produced several, but the
     // panel shows the deduped list, and the import path's "does this candidate belong
     // to this snapshot?" check needs exactly one snapshot to answer against.

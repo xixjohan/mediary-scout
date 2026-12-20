@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import type { DirectoryMaintenancePlan } from "@media-track/workflow";
 
 /**
  * 网盘目录「整理与多版本归档」编排。
@@ -54,7 +55,14 @@ export interface UseFolderOrganizeOptions {
 interface OrganizeResponse {
   ok: boolean;
   status: number;
-  body: { copy?: string; error?: string; code?: string; unrecognizedCount?: number };
+  body: {
+    status?: string;
+    copy?: string;
+    error?: string;
+    code?: string;
+    unrecognizedCount?: number;
+    plan?: DirectoryMaintenancePlan;
+  };
 }
 
 interface UnrecognizedFixResponse {
@@ -96,7 +104,10 @@ export function findStagingParentCrumb(
   return breadcrumbs[breadcrumbs.length - 2] ?? null;
 }
 
-async function postOrganize(context: OrganizeContext): Promise<OrganizeResponse> {
+async function postOrganize(
+  context: OrganizeContext,
+  options?: { dryRun?: boolean },
+): Promise<OrganizeResponse> {
   const response = await fetch("/api/titles/organize", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -105,6 +116,7 @@ async function postOrganize(context: OrganizeContext): Promise<OrganizeResponse>
       directoryId: context.directoryId,
       storageId: context.storageId,
       ...(context.seasonNumber !== undefined ? { seasonNumber: context.seasonNumber } : {}),
+      ...(options?.dryRun ? { dryRun: true } : {}),
     }),
   });
   const body = (await response.json().catch(() => ({}))) as OrganizeResponse["body"];
@@ -161,6 +173,11 @@ export function describeFixResult(result: UnrecognizedFixResponse): string {
 export function useFolderOrganize(options: UseFolderOrganizeOptions) {
   const [busy, setBusy] = useState(false);
   const [pendingAdopt, setPendingAdopt] = useState<OrganizeContext | null>(null);
+  const [pendingPreview, setPendingPreview] = useState<{
+    context: OrganizeContext;
+    copy: string;
+    plan: DirectoryMaintenancePlan;
+  } | null>(null);
   const [pendingUnrecognized, setPendingUnrecognized] = useState<
     { count: number; storageId: string; directoryId: string } | null
   >(null);
@@ -187,16 +204,18 @@ export function useFolderOrganize(options: UseFolderOrganizeOptions) {
     await onReload();
   }, [breadcrumbs, directoryName, onNavigateFolder, onReload]);
 
-  const runOrganize = useCallback(
+  const executeOrganize = useCallback(
     async (context: OrganizeContext) => {
       setBusy(true);
       try {
         const result = await postOrganize(context);
         if (result.status === 409 && result.body.code === "NOT_TRACKED") {
+          setPendingPreview(null);
           setPendingAdopt(context);
           return;
         }
         if (!result.ok) throw new Error(result.body.error || "整理失败");
+        setPendingPreview(null);
         handleOrganizeSuccess(result, context);
         await afterSuccess();
       } catch (error) {
@@ -208,10 +227,35 @@ export function useFolderOrganize(options: UseFolderOrganizeOptions) {
     [afterSuccess, handleOrganizeSuccess, onError],
   );
 
+  const runPreview = useCallback(
+    async (context: OrganizeContext) => {
+      setBusy(true);
+      try {
+        const result = await postOrganize(context, { dryRun: true });
+        if (result.status === 409 && result.body.code === "NOT_TRACKED") {
+          setPendingAdopt(context);
+          return;
+        }
+        if (!result.ok) throw new Error(result.body.error || "生成整理预览失败");
+        const plan = result.body.plan;
+        if (plan && (plan.hasActions || plan.categoryMismatch)) {
+          setPendingPreview({ context, copy: result.body.copy || "整理预览已生成。", plan });
+          return;
+        }
+        onSuccess(result.body.copy || "当前目录已整齐，无需额外操作。");
+      } catch (error) {
+        onError(error instanceof Error ? error.message : "生成整理预览出错");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [onError, onSuccess],
+  );
+
   const organizeCurrentFolder = useCallback(() => {
     const { storageId, tmdbId, directoryId } = options;
     if (!storageId || !tmdbId) return;
-    void runOrganize(
+    void runPreview(
       buildOrganizeContext({
         storageId,
         directoryId,
@@ -220,7 +264,14 @@ export function useFolderOrganize(options: UseFolderOrganizeOptions) {
         parentFolderName: breadcrumbs[breadcrumbs.length - 2]?.name,
       }),
     );
-  }, [breadcrumbs, directoryName, options, runOrganize]);
+  }, [breadcrumbs, directoryName, options, runPreview]);
+
+  const confirmPreview = useCallback(() => {
+    if (!pendingPreview) return;
+    void executeOrganize(pendingPreview.context);
+  }, [executeOrganize, pendingPreview]);
+
+  const cancelPreview = useCallback(() => setPendingPreview(null), []);
 
   const confirmAdopt = useCallback(async () => {
     const context = pendingAdopt;
@@ -229,16 +280,20 @@ export function useFolderOrganize(options: UseFolderOrganizeOptions) {
     try {
       await postAdopt(context);
       setPendingAdopt(null);
-      const result = await postOrganize(context);
-      if (!result.ok) throw new Error(result.body.error || "纳入后整理仍失败");
-      handleOrganizeSuccess(result, context);
+      const result = await postOrganize(context, { dryRun: true });
+      if (!result.ok) throw new Error(result.body.error || "纳入后预览失败");
+      if (result.body.plan && (result.body.plan.hasActions || result.body.plan.categoryMismatch)) {
+        setPendingPreview({ context, copy: result.body.copy || "整理预览已生成。", plan: result.body.plan });
+        return;
+      }
+      onSuccess(result.body.copy || "已纳入媒体库，当前目录已整齐。");
       await afterSuccess();
     } catch (error) {
       onError(error instanceof Error ? error.message : "纳入并整理出错");
     } finally {
       setBusy(false);
     }
-  }, [afterSuccess, handleOrganizeSuccess, onError, pendingAdopt]);
+  }, [afterSuccess, onError, onSuccess, pendingAdopt]);
 
   const cancelAdopt = useCallback(() => setPendingAdopt(null), []);
 
@@ -266,8 +321,11 @@ export function useFolderOrganize(options: UseFolderOrganizeOptions) {
   return {
     busy,
     pendingAdopt,
+    pendingPreview,
     pendingUnrecognized,
     organizeCurrentFolder,
+    confirmPreview,
+    cancelPreview,
     confirmAdopt,
     cancelAdopt,
     fixUnrecognized,

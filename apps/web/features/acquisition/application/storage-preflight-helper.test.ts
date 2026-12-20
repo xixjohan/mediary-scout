@@ -205,4 +205,60 @@ describe("storage-preflight-helper", () => {
     expect(res.adopted).toBe(true);
     expect(res.result?.status).toBe("already_tracked");
   });
+
+  it("anime 优先使用 animeCid，且 tryInspectAndAdoptSeries 尊重传入的 qualityPreference", async () => {
+    const requestedDirs: string[] = [];
+    mockListDirectory.mockImplementation(async (dirId?: string) => {
+      if (dirId) requestedDirs.push(dirId);
+      if (dirId === "anime_root") {
+        return {
+          items: [
+            { id: "dir_frieren", name: "葬送的芙莉莲 (2023) {tmdb-4004}", isFolder: true, sizeBytes: 0 },
+          ],
+        };
+      }
+      if (dirId === "dir_frieren") {
+        return {
+          items: [{ id: "dir_a_s1", name: "Season 01", isFolder: true, sizeBytes: 0 }],
+        };
+      }
+      if (dirId === "dir_a_s1") {
+        return {
+          items: [
+            { id: "a_e1", name: "Frieren.S01E01.mkv", isFolder: false, sizeBytes: 1024 * 1024 * 500 },
+          ],
+        };
+      }
+      return { items: [] };
+    });
+
+    const animeTitle: MediaTitle = {
+      id: "tmdb_anime_4004",
+      tmdbId: 4004,
+      type: "anime",
+      title: "葬送的芙莉莲",
+      originalTitle: "Frieren",
+      year: 2023,
+      aliases: [],
+    };
+
+    const res = await tryInspectAndAdoptSeries({
+      accountId: "acct_1",
+      executionAccountId: "acct_1",
+      workspaceId: "cs_1",
+      target: {
+        title: animeTitle,
+        seasons: [{ seasonNumber: 1, totalEpisodes: 1, latestAiredEpisode: 1 }],
+        keyword: "葬送的芙莉莲",
+        qualityPreference: "1080p",
+      },
+      repo: dummyRepo,
+      sharedMode: false,
+    });
+
+    expect(requestedDirs[0]).toBe("anime_root");
+    expect(res.adopted).toBe(true);
+    const saved = dummyRepo.saveWorkflowRunSnapshot.mock.calls.at(-1)?.[0];
+    expect(saved.season.qualityPreference).toBe("1080p");
+  });
 });

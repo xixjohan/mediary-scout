@@ -32,14 +32,45 @@ export function normalizeBaseUrl(raw: string): string {
 }
 
 /**
- * 替换单行 URL 中的 Host/Port 前缀。
+ * 替换单行 URL 中的 Host/Port（及可选子路径）前缀。
+ *
+ * 当 `newBaseUrl` 携带子路径（如 `https://example.com/mediary`）时，避免在重复执行
+ * 时叠加出 `/mediary/mediary/...`；对于标准播放路径 `/api/strm/play/...`（或 `/strm/play/...`），
+ * 会直接从路由段起点拼接，同时也能自愈历史重复子路径。
  */
 export function replaceBaseUrlInLine(line: string, newBaseUrl: string): { replaced: string; changed: boolean } {
   const trimmed = line.trim();
   if (!trimmed || (!trimmed.startsWith("http://") && !trimmed.startsWith("https://"))) {
     return { replaced: line, changed: false };
   }
-  const replaced = trimmed.replace(BASE_URL_REGEX, newBaseUrl);
+  const cleanBase = newBaseUrl.trim().replace(/\/+$/, "");
+
+  let replaced: string;
+  try {
+    const sourceUrl = new URL(trimmed);
+    const targetUrl = new URL(cleanBase);
+    const playRouteMatch = /\/(?:api\/)?strm\/play\//.exec(sourceUrl.pathname);
+
+    if (playRouteMatch) {
+      const routePath = sourceUrl.pathname.slice(playRouteMatch.index);
+      replaced = `${cleanBase}${routePath}${sourceUrl.search}${sourceUrl.hash}`;
+    } else {
+      const targetSubpath = targetUrl.pathname.replace(/\/+$/, "");
+      let restPath = sourceUrl.pathname;
+      if (targetSubpath && targetSubpath !== "/") {
+        while (restPath === targetSubpath || restPath.startsWith(`${targetSubpath}/`)) {
+          restPath = restPath.slice(targetSubpath.length) || "/";
+        }
+      }
+      if (!restPath.startsWith("/")) {
+        restPath = `/${restPath}`;
+      }
+      replaced = `${cleanBase}${restPath}${sourceUrl.search}${sourceUrl.hash}`;
+    }
+  } catch {
+    replaced = trimmed.replace(BASE_URL_REGEX, cleanBase);
+  }
+
   return { replaced: `${replaced}\n`, changed: replaced !== trimmed };
 }
 

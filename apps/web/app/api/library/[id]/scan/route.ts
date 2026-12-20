@@ -42,10 +42,20 @@ async function getOrCreateLibraryScanner(accountId: string): Promise<MediaLibrar
     getFileManager: async (storageId: string) => {
       return getAccountDriveFileManager(accountId, storageId);
     },
-    searchMetadata: async (query: string, _year?: number | null, _type?: "movie" | "tv") => {
+    searchMetadata: async (query: string, year?: number | null, type?: "movie" | "tv") => {
       try {
         const results = await searchProvider.searchMedia({ query });
-        const top = results[0];
+        if (results.length === 0) return null;
+        const typeFiltered = type
+          ? results.filter((r) => r.mediaType === type)
+          : results;
+        const pool = typeFiltered.length > 0 ? typeFiltered : results;
+        const top =
+          year != null && year > 0
+            ? (pool.find((r) => r.year === year) ??
+              pool.find((r) => r.year > 0 && Math.abs(r.year - year) <= 1) ??
+              pool[0])
+            : pool[0];
         if (!top) return null;
         return {
           tmdbId: top.tmdbId,
@@ -265,7 +275,20 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
   const jobId = request.nextUrl.searchParams.get("jobId");
 
   if (request.nextUrl.searchParams.get("stream") !== "1") {
-    const job = jobId ? scanJobs.getScanJob(jobId) : scanJobs.getLatestScanJob(id);
+    if (jobId) {
+      const job = scanJobs.getScanJob(jobId);
+      if (!job || job.libraryId !== id) {
+        return NextResponse.json(
+          { error: "未找到扫描作业" },
+          { status: 404, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+      return NextResponse.json(
+        { job },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    const job = scanJobs.getLatestScanJob(id);
     return NextResponse.json(
       { job },
       { headers: { "Cache-Control": "no-store" } },

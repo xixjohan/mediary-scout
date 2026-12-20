@@ -22,19 +22,22 @@ export interface MissingEpisodesDeckProps {
   title?: string | undefined;
   /** 用于读取订阅的季集范围；缺省时不做范围过滤。 */
   tmdbId?: number | undefined;
+  /** 实际媒体类型（默认 "tv"），避免动漫等作品误查 tv 策略。 */
+  mediaType?: "tv" | "anime" | "movie" | undefined;
 }
 
-export function MissingEpisodesDeck({ seasons, tmdbId }: MissingEpisodesDeckProps) {
+export function MissingEpisodesDeck({ seasons, tmdbId, mediaType }: MissingEpisodesDeckProps) {
   const { target, targetAndScroll } = useEpisodeTarget();
   const [seasonFilter, setSeasonFilter] = useState<number | "all">("all");
   const [page, setPage] = useState<number>(1);
   const [episodeRanges, setEpisodeRanges] = useState<EpisodeRange[]>([]);
+  const resolvedMediaType = mediaType ?? "tv";
 
   // 读取订阅的季集范围：只展示落在追更目标内的缺集，避免「199 集缺失」这类噪声
   useEffect(() => {
     if (!tmdbId) return;
     let cancelled = false;
-    void fetch(`/api/titles/subscription-policy?tmdbId=${tmdbId}&mediaType=tv`, { cache: "no-store" })
+    void fetch(`/api/titles/subscription-policy?tmdbId=${tmdbId}&mediaType=${resolvedMediaType}`, { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { policy?: { seasonEpisodeRanges?: EpisodeRange[] } | null } | null) => {
         if (cancelled) return;
@@ -44,7 +47,7 @@ export function MissingEpisodesDeck({ seasons, tmdbId }: MissingEpisodesDeckProp
     return () => {
       cancelled = true;
     };
-  }, [tmdbId]);
+  }, [tmdbId, resolvedMediaType]);
 
   // 提取所有已开播但缺失的集数，再按订阅范围收窄
   const allMissing = useMemo(

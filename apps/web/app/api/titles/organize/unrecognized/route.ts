@@ -20,12 +20,13 @@ import { ensureStorageStreamResolver } from "../../../../../composition/runtime-
  * - `GET  ?storageId=&directoryId=` 列出疑似正片（只读，无副作用）；
  * - `POST { storageId, directoryId, fileIds? }` 读文件头确认容器格式后补后缀。
  *
- * 补后缀**不猜格式**：先 Range 取前 32 字节按 magic bytes 判定（ftyp / EBML /
+ * 补后缀**不猜格式**：先 Range 取前 384 字节按 magic bytes 判定（ftyp / EBML /
  * RIFF+AVI / FLV / TS），判定不出来就跳过并在结果里说明，绝不瞎改成 mp4。
  */
 
 const NO_STORE = { "Cache-Control": "no-store" } as const;
-const SNIFF_BYTES = 32;
+/** 至少覆盖两个 188 字节的 MPEG-TS 包，确保首尾 0x47 同步字节可被校验。 */
+const SNIFF_BYTES = 384;
 
 interface RouteBody {
   storageId?: unknown;

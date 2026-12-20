@@ -71,14 +71,15 @@ export async function queueManualImport(input: {
     return { status: "rejected", reason: "not_found", copy: "这个候选不属于本次搜索，可能已过期或链接已失效。请重新查询资源。" };
   }
 
+  const queuedAt = now();
+  const nowMs = Date.parse(queuedAt);
   const createdAtMs = Date.parse(input.request.snapshot.createdAt);
   const ttl = input.ttlMs ?? 30 * 60 * 1000;
-  if (!Number.isFinite(createdAtMs) || Date.now() - createdAtMs > ttl) {
+  if (!Number.isFinite(createdAtMs) || !Number.isFinite(nowMs) || nowMs - createdAtMs > ttl) {
     return { status: "rejected", reason: "expired", copy: "资源查询已超过 30 分钟，候选已失效。请重新查询后再入库。" };
   }
 
   const workflowRunId = input.request.createWorkflowRunId?.() ?? crypto.randomUUID();
-  const queuedAt = now();
 
   const reservation: WorkflowRunReservationResult = await input.repository.reserveWorkflowRun(
     buildManualImportReservation({

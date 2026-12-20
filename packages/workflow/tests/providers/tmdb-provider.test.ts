@@ -1098,21 +1098,31 @@ describe("per-access timeout + timeout retry (2026-07-02 压测发现:软路由�
     expect(timeouts).toEqual([4500, 12000]);
   });
 
-  it("retries the WHOLE chain once when every access failed and at least one failure was a timeout", async () => {
-    let calls = 0;
-    const provider = new TmdbMetadataProvider({
+  it("does NOT blindly retry when every access timed out, but retries on mixed timeout + non-timeout failure", async () => {
+    let singleCalls = 0;
+    const singleHop = new TmdbMetadataProvider({
       accesses: [{ baseURL: "https://proxy.example" }],
       fetchJson: async () => {
-        calls += 1;
-        if (calls === 1) {
-          throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
-        }
+        singleCalls += 1;
+        throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+      },
+    });
+    await expect(singleHop.getMovieDetails(278)).rejects.toThrow(/access/i);
+    expect(singleCalls).toBe(1);
+
+    let pass = 0;
+    const mixed = new TmdbMetadataProvider({
+      accesses: [{ baseURL: "https://a.example" }, { baseURL: "https://b.example" }],
+      fetchJson: async (url) => {
+        pass += 1;
+        if (pass === 1 && url.includes("a.example")) throw Object.assign(new Error("timeout"), { name: "TimeoutError" });
+        if (pass === 2 && url.includes("b.example")) throw new TmdbHttpError("HTTP 502", 502);
         return movieJson(278);
       },
     });
-    const details = await provider.getMovieDetails(278);
+    const details = await mixed.getMovieDetails(278);
     expect(details.id).toBe(278);
-    expect(calls).toBe(2); // first pass timed out, single retry pass succeeded
+    expect(pass).toBe(3);
   });
 
   it("does NOT retry when the failures were not timeouts (401s keep failing fast)", async () => {
@@ -1128,20 +1138,22 @@ describe("per-access timeout + timeout retry (2026-07-02 压测发现:软路由�
     expect(calls).toBe(1);
   });
 
-  it("a retry-pass success HEALS the dead-access memo — the next call goes straight through", async () => {
+  it("transient 429/5xx/timeout failures do not poison deadAccesses", async () => {
+    const dead = new Set<string>();
     let calls = 0;
     const provider = new TmdbMetadataProvider({
-      accesses: [{ baseURL: "https://proxy.example" }],
-      fetchJson: async () => {
+      accesses: [{ baseURL: "https://a.example", readToken: "k" }, { baseURL: "https://b.example" }],
+      deadAccesses: dead,
+      fetchJson: async (url) => {
         calls += 1;
-        if (calls === 1) {
-          throw Object.assign(new Error("timeout"), { name: "TimeoutError" });
-        }
+        if (calls === 1 && url.includes("a.example")) throw new TmdbHttpError("HTTP 429", 429);
+        if (calls === 2 && url.includes("b.example")) throw new TmdbHttpError("HTTP 503", 503);
         return movieJson(278);
       },
     });
-    await provider.getMovieDetails(278); // timeout → retry → success (2 calls), memo healed
-    await provider.getMovieDetails(278); // healed memo → single straight call
+    await expect(provider.getMovieDetails(278)).rejects.toThrow(/access/i);
+    expect(dead.size).toBe(0);
+    await provider.getMovieDetails(278);
     expect(calls).toBe(3);
   });
 
@@ -1206,7 +1218,7 @@ describe("per-access timeout + timeout retry (2026-07-02 压测发现:软路由�
         fetchJson: async (url) => {
           if (url.includes("api.themoviedb.org")) {
             directProbed++;
-            throw Object.assign(new Error("connect timeout"), { name: "TimeoutError" });
+            throw new TmdbHttpError("HTTP 401", 401);
           }
           return { page: 1, total_results: 0, results: [] };
         },

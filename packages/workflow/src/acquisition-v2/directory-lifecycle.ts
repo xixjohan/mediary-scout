@@ -33,19 +33,26 @@ export interface EnsureSeasonDirectoriesRequest {
   seasons: number[];
   /** Run-scoped suffix so each run gets its own staging dir under the show dir. */
   workflowRunId: string;
+  /** Optional sibling category parent(s) (e.g. TV/Anime) checked before creating a new folder. */
+  alternateCategoryParentIds?: string[];
+  /** Whether to eagerly create `staging-<runId>` now (default true; pass false for lazy creation). */
+  createStaging?: boolean;
 }
 
 export async function ensureSeasonAcquisitionDirectories(
   request: EnsureSeasonDirectoriesRequest,
 ): Promise<AcquisitionDirectories> {
   // Show dir under the category. Prefer `Title (Year) {tmdb-N}`; reuse legacy
-  // `Title (Year)` when present so we never fork a second library folder.
+  // `Title (Year)` (or an existing match in a sibling category) when present.
   const showDirectoryId = await ensureMediaLibraryDirectory({
     executor: request.executor,
     parentId: request.categoryParentId,
     title: request.showName,
     year: request.year,
     tmdbId: request.tmdbId,
+    ...(request.alternateCategoryParentIds?.length
+      ? { alternateParentIds: request.alternateCategoryParentIds }
+      : {}),
   });
   // Each requested season's Season NN directory under the show dir.
   const seasonDirectoryIds: Record<number, string> = {};
@@ -56,10 +63,14 @@ export async function ensureSeasonAcquisitionDirectories(
     });
   }
   // Staging UNDER the show dir (never inside a Season dir).
-  const stagingDirectoryId = await request.executor.createDirectory({
-    name: `staging-${request.workflowRunId}`,
-    parentId: showDirectoryId,
-  });
+  // Deferred when createStaging === false so no_coverage/no-op runs leave zero empty dirs.
+  const stagingDirectoryId =
+    request.createStaging === false
+      ? ""
+      : await request.executor.createDirectory({
+          name: `staging-${request.workflowRunId}`,
+          parentId: showDirectoryId,
+        });
   return { showDirectoryId, seasonDirectoryIds, stagingDirectoryId };
 }
 
@@ -303,6 +314,8 @@ export async function withStagingCleanup<T>(
     executor: Pick<StorageExecutor, "removeDirectory"> &
       Partial<Pick<StorageExecutor, "listChildDirectories" | "withCleanupBudget">>;
     stagingDirectoryId: string;
+    /** Dynamic accessor for lazy staging creation; skips cleanup when empty/uncreated. */
+    getStagingDirectoryId?: () => string | undefined;
     /** The show dir the staging dir was created under. When given (together with a
      *  listChildDirectories-capable executor) the cleanup verifies removal by reading
      *  back the parent. Omit for the legacy fire-and-forget form. */
@@ -336,10 +349,16 @@ export async function withStagingCleanup<T>(
     throw error;
   } finally {
     const cleanup = async (): Promise<void> => {
+      const targetStagingId = args.getStagingDirectoryId
+        ? args.getStagingDirectoryId()
+        : args.stagingDirectoryId;
+      if (!targetStagingId) {
+        return;
+      }
       const kept = args.keep?.() ?? null;
       if (kept) {
         const event: StagingKeptUnmoved = {
-          stagingDirectoryId: args.stagingDirectoryId,
+          stagingDirectoryId: targetStagingId,
           showDirectoryId: args.parentDirectoryId ?? "",
           fileCount: kept.fileCount,
         };
@@ -361,7 +380,7 @@ export async function withStagingCleanup<T>(
       let removalFailed = false;
       let removalError: unknown;
       try {
-        const removed = await args.executor.removeDirectory(args.stagingDirectoryId);
+        const removed = await args.executor.removeDirectory(targetStagingId);
         if (removed?.removed === false) {
           removalFailed = true;
           removalError = new Error("removeDirectory returned {removed:false}");
@@ -379,7 +398,7 @@ export async function withStagingCleanup<T>(
       }
       const reportUnverified = (error: unknown): void => {
         const event: StagingCleanupUnverified = {
-          stagingDirectoryId: args.stagingDirectoryId,
+          stagingDirectoryId: targetStagingId,
           showDirectoryId: parentId,
           error,
         };
@@ -397,9 +416,9 @@ export async function withStagingCleanup<T>(
       }
       try {
         const children = await list.call(args.executor, parentId);
-        if (children.some((child) => child.id === args.stagingDirectoryId)) {
+        if (children.some((child) => child.id === targetStagingId)) {
           const leak: StagingLeak = {
-            stagingDirectoryId: args.stagingDirectoryId,
+            stagingDirectoryId: targetStagingId,
             showDirectoryId: parentId,
             error: removalError,
           };

@@ -13,6 +13,8 @@ export interface MediaSearchPageResult {
   totalPages: number;
   totalResults: number;
   source: MediaSource;
+  /** Set when upstream HTTP / network / timeout failed, distinguishing failure from a true 0-result response. */
+  providerError?: string | undefined;
 }
 
 export function signFrodoRequest(
@@ -160,7 +162,14 @@ export class DoubanSearchProvider implements MediaSearchProvider {
       clearTimeout(timer);
 
       if (!res.ok) {
-        return { candidates: [], page, totalPages: 1, totalResults: 0, source: "douban" };
+        return {
+          candidates: [],
+          page,
+          totalPages: 1,
+          totalResults: 0,
+          source: "douban",
+          providerError: `Douban HTTP ${res.status}`,
+        };
       }
 
       const json = (await res.json()) as DoubanFrodoSearchResponse;
@@ -179,9 +188,16 @@ export class DoubanSearchProvider implements MediaSearchProvider {
         totalResults: total,
         source: "douban",
       };
-    } catch {
+    } catch (error) {
       clearTimeout(timer);
-      return { candidates: [], page, totalPages: 1, totalResults: 0, source: "douban" };
+      return {
+        candidates: [],
+        page,
+        totalPages: 1,
+        totalResults: 0,
+        source: "douban",
+        providerError: error instanceof Error ? error.message : String(error),
+      };
     }
   }
 }
@@ -209,17 +225,38 @@ export class FallbackSearchProvider implements MediaSearchProvider {
     page?: number | undefined;
     pageSize?: number | undefined;
   }): Promise<MediaSearchPageResult> {
+    let primaryError: unknown = null;
     try {
       const primaryRes = await this.invokeProvider(this.primary, input, "tmdb");
       if (primaryRes.candidates.length > 0) {
         return primaryRes;
       }
-      this.options?.onFallback?.(input.query, "empty");
+      if (primaryRes.providerError) {
+        primaryError = primaryRes.providerError;
+        this.options?.onFallback?.(input.query, "error", primaryRes.providerError);
+      } else {
+        this.options?.onFallback?.(input.query, "empty");
+      }
     } catch (error) {
+      primaryError = error;
       this.options?.onFallback?.(input.query, "error", error);
     }
 
-    return this.invokeProvider(this.fallback, input, "douban");
+    try {
+      const fallbackRes = await this.invokeProvider(this.fallback, input, "douban");
+      if (primaryError !== null && fallbackRes.candidates.length === 0 && fallbackRes.providerError) {
+        return {
+          ...fallbackRes,
+          providerError: `${String(primaryError)}; fallback: ${fallbackRes.providerError}`,
+        };
+      }
+      return fallbackRes;
+    } catch (fallbackError) {
+      if (primaryError !== null) {
+        throw new Error(`${String(primaryError)}; fallback: ${String(fallbackError)}`);
+      }
+      throw fallbackError;
+    }
   }
 
   private async invokeProvider(

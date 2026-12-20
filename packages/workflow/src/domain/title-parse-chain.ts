@@ -90,11 +90,17 @@ export class StandardTitleYearFolderStrategy implements ITitleParseStrategy {
     }
 
     // 匹配点号或空格分隔形式: "Title.2023" 或 "Title 2023"
-    const dotMatch = /^(.+?)[.\s_]+(19\d\d|20\d\d)(?:[.\s_].*)?$/i.exec(raw);
-    if (dotMatch && dotMatch[1] && dotMatch[2]) {
-      const title = dotMatch[1].replace(/[._]+/g, " ").trim();
-      const year = Number(dotMatch[2]);
-      if (title.length > 0 && isValidYear(year)) {
+    // 从右向左选择最后一个合法年份，避免把片名中的数字年份（如 "Blade.Runner.2049.2017.1080p"）误判为发行年份。
+    const yearMatches = [...raw.matchAll(/[.\s_]+(19\d\d|20\d\d)(?=[.\s_]|$)/g)];
+    for (let i = yearMatches.length - 1; i >= 0; i--) {
+      const m = yearMatches[i]!;
+      const yearText = m[1];
+      const matchIndex = m.index;
+      if (!yearText || matchIndex === undefined || matchIndex <= 0) continue;
+      const year = Number(yearText);
+      if (!isValidYear(year)) continue;
+      const title = raw.slice(0, matchIndex).replace(/[._]+/g, " ").trim();
+      if (title.length > 0) {
         return {
           title,
           year,
@@ -154,15 +160,17 @@ export class AnimeFansubPatternStrategy implements ITitleParseStrategy {
 
     let content = fansubPrefix[2].trim();
 
-    // 提取季数
+    // 提取季数（要求词边界，避免误匹配片名内字符）
     let seasonNumber: number | undefined = undefined;
-    const sMatch = /[Ss](\d{1,2})/i.exec(content) || /第\s*(\d{1,2})\s*季/i.exec(content);
+    const sMatch =
+      /(?:^|[\s._\-\[\]()])[Ss](\d{1,2})(?=$|[\s._\-\[\]()])/.exec(content) ||
+      /第\s*(\d{1,2})\s*季/i.exec(content);
     if (sMatch?.[1]) {
       seasonNumber = Number(sMatch[1]);
     }
 
-    // 截断集数标志，例如 " - 01" 或 " 01 [" 或 " E01"
-    const epIndex = content.search(/\s*-\s*\d{1,4}|\s+E\d{1,4}|\s+EP?\d{1,4}/i);
+    // 截断集数标志，例如 " - 01" 或 " E01"（要求连字符两侧有空白，避免截断 "86-Eight-Six" / "Re-0"）
+    const epIndex = content.search(/\s+-\s+\d{1,4}|\s+E\d{1,4}|\s+EP?\d{1,4}/i);
     if (epIndex > 1) {
       content = content.slice(0, epIndex);
     }
@@ -183,24 +191,36 @@ export class AnimeFansubPatternStrategy implements ITitleParseStrategy {
   }
 }
 
+const SEASON_MARKER_RE =
+  /(?:^|[\s._\-\[\]()])(?:[Ss](\d{1,2})(?:[Ee]\d{1,4})?|Season[\s._-]*(\d{1,2})|第\s*(\d{1,2})\s*季)(?=$|[\s._\-\[\]()])/i;
+const SEASON_TRUNCATE_RE =
+  /(?:^|[\s._\-\[\]()])(?:[Ss]\d{1,2}(?:[Ee]\d{1,4})?|Season[\s._-]*\d{1,2}|第\s*\d{1,2}\s*[季集])(?=$|[\s._\-\[\]()])/i;
+
 function extractSeasonFromText(text: string): number | undefined {
-  const match = /[Ss](\d{1,2})/i.exec(text) || /Season\s*(\d{1,2})/i.exec(text) || /第\s*(\d{1,2})\s*季/i.exec(text);
-  return match?.[1] ? Number(match[1]) : undefined;
+  const match = SEASON_MARKER_RE.exec(text);
+  const seasonText = match?.[1] ?? match?.[2] ?? match?.[3];
+  return seasonText ? Number(seasonText) : undefined;
 }
 
 function extractYearFromText(text: string): number | undefined {
-  const match = /(?:^|[.\s_(])(19\d\d|20\d\d)(?:[.\s_)]|$)/.exec(text);
-  return match?.[1] ? Number(match[1]) : undefined;
+  const matches = [...text.matchAll(/(?:^|[.\s_(])(19\d\d|20\d\d)(?=[.\s_)]|$)/g)];
+  for (let i = matches.length - 1; i >= 0; i--) {
+    const yearText = matches[i]?.[1];
+    if (!yearText) continue;
+    const year = Number(yearText);
+    if (isValidYear(year)) return year;
+  }
+  return undefined;
 }
 
 function truncateAtSeasonOrYear(raw: string, year?: number): string {
-  const sIndex = raw.search(/[Ss]\d{1,2}|Season\s*\d{1,2}|第\s*\d{1,2}\s*[季集]/i);
-  if (sIndex > 2) {
+  const sIndex = raw.search(SEASON_TRUNCATE_RE);
+  if (sIndex >= 2) {
     return raw.slice(0, sIndex);
   }
   if (year) {
-    const yIndex = raw.search(new RegExp(`[.\\s_(${year}]+${year}`));
-    if (yIndex > 2) {
+    const yIndex = raw.search(new RegExp(`[.\\s_(]+${year}(?:[.\\s_)]|$)`));
+    if (yIndex >= 2) {
       return raw.slice(0, yIndex);
     }
   }

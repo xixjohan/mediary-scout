@@ -74,11 +74,12 @@ export function isTransientForRun(
   error: unknown,
   llmConfig: { baseURL?: string; modelId?: string } | undefined,
 ): boolean {
+  // Enable HTTP 429/503/520 transient retry/backoff for ALL configured LLM models
+  // (both free preset and BYO), while still keeping non-LLM upstream errors
+  // (Pan115/Quark/PanSou/Prowlarr) excluded inside the isLlm* classifiers.
   const httpStatusClassified =
-    isFreeLlmPreset(llmConfig ?? {}) &&
-    (isLlmModelGoneError(error) ||
-      isLlmRateLimitError(error) ||
-      isLlmAuthError(error) ||
+    llmConfig !== undefined &&
+    (isLlmRateLimitError(error) ||
       isLlmServerError(error) ||
       isLlmHttpStatusError(error));
   return isTransientAcquisitionError(
@@ -139,6 +140,12 @@ async function persistFailureSnapshot(
   nowIso: string,
   notificationTrigger?: "user" | "scheduled",
 ) {
+  const manualSubscription =
+    claimed.workflowRun.kind === "type3_monitor" &&
+    claimed.workflowRun.auditEvents.some((event) => event.type === "manual_subscription_search_queued");
+  const isScheduledRun =
+    claimed.workflowRun.kind === "staging_recovery" ||
+    (claimed.workflowRun.kind === "type3_monitor" && !manualSubscription);
   const notification: NotificationEvent = {
     id: `notification_${claimed.workflowRun.id}_${willRetry ? `retry${priorCount + 1}` : "failed"}`,
     workflowRunId: claimed.workflowRun.id,
@@ -146,13 +153,11 @@ async function persistFailureSnapshot(
     title: claimed.title.title,
     body: formatReportPushText(report),
     createdAt: nowIso,
-    trigger: notificationTrigger ?? "user",
+    trigger: notificationTrigger ?? (isScheduledRun ? "scheduled" : "user"),
     report,
   };
 
   const silent = claimed.workflowRun.kind === "staging_recovery";
-  const manualSubscription = claimed.workflowRun.kind === "type3_monitor" &&
-    claimed.workflowRun.auditEvents.some((event) => event.type === "manual_subscription_search_queued");
   const keepEpisodes = willRetry || claimed.workflowRun.kind === "replace_request";
   await repository.saveWorkflowRunSnapshot({
     accountId: claimed.accountId,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   MergedSourceHealth,
   ResourceCandidateView,
@@ -70,6 +70,21 @@ function resolveSourceHealth(
   return undefined;
 }
 
+function mapResourceErrorEvent(
+  event: { type: string; [key: string]: unknown },
+  prevState?: PanelState,
+): PanelState {
+  if (event.kind === "throttled") {
+    const retryAfterMs = (event.retryAfterMs as number) ?? DEFAULT_RETRY_AFTER_MS;
+    return prevState ? transitionToThrottled(prevState, retryAfterMs) : { kind: "throttled", retryAfterMs };
+  }
+  const message =
+    (typeof event.detail === "string" && event.detail) ||
+    (typeof event.message === "string" && event.message) ||
+    "查询失败";
+  return { kind: "error", message };
+}
+
 export function mapResourceStreamEvent(
   event: { type: string; [key: string]: unknown },
   prevState?: PanelState,
@@ -92,11 +107,7 @@ export function mapResourceStreamEvent(
     };
   }
   if (event.type === "error") {
-    if (event.kind === "throttled") {
-      const retryAfterMs = (event.retryAfterMs as number) ?? DEFAULT_RETRY_AFTER_MS;
-      return prevState ? transitionToThrottled(prevState, retryAfterMs) : { kind: "throttled", retryAfterMs };
-    }
-    return { kind: "error", message: (event.detail as string) ?? "查询失败" };
+    return mapResourceErrorEvent(event, prevState);
   }
   return prevState ?? { kind: "idle" };
 }
@@ -225,6 +236,25 @@ function resolveDisplayState(
   return null;
 }
 
+function buildResourceSearchBody(input: {
+  tmdbId: number;
+  mediaType: "movie" | "tv" | "anime";
+  customKeyword: string;
+  selectedSeason: number | undefined;
+  selectedEpisode: string;
+  storageId: string | undefined;
+}): string {
+  const epNum = input.selectedEpisode.trim() ? parseInt(input.selectedEpisode.trim(), 10) : undefined;
+  return JSON.stringify({
+    tmdbId: input.tmdbId,
+    type: input.mediaType,
+    customKeyword: input.customKeyword.trim() || undefined,
+    seasonNumber: input.selectedSeason,
+    episodeNumber: Number.isInteger(epNum) && epNum! > 0 ? epNum : undefined,
+    storageId: input.storageId,
+  });
+}
+
 function resolveTargetSnapshotId(state: PanelState): string | null {
   if (state.kind === "ready") return state.snapshotId;
   if (state.kind === "throttled") return state.previousSnapshotId ?? null;
@@ -252,6 +282,8 @@ export function TitleResourcePanel({
   const [page, setPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(10);
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef<number>(0);
   const router = useRouter();
   const { target } = useEpisodeTarget();
   // 空状态里的「前往设置 / 前往网盘」必须按账号真实可达性渲染：成员没有
@@ -259,6 +291,16 @@ export function TitleResourcePanel({
   const { can } = useAuth();
   const canOpenSettings = can("system:settings");
   const canBrowseStorage = can("storage:browse_any");
+
+  useEffect(() => {
+    setCustomKeyword(defaultKeyword?.trim() || title?.trim() || "");
+  }, [tmdbId, defaultKeyword, title]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (target) {
@@ -324,22 +366,27 @@ export function TitleResourcePanel({
   }, [defaultKeyword, title]);
 
   const search = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const seq = ++requestSeqRef.current;
+
     setState((prev) => createSearchLoadingState(prev));
     resetActions();
     try {
-      const epNum = selectedEpisode.trim() ? parseInt(selectedEpisode.trim(), 10) : undefined;
       const response = await fetch("/api/titles/resources?stream=1", {
         method: "POST",
         headers: {
           "content-type": "application/json",
           accept: "application/x-ndjson, application/json",
         },
-        body: JSON.stringify({
+        signal: controller.signal,
+        body: buildResourceSearchBody({
           tmdbId,
-          type: mediaType,
-          customKeyword: customKeyword.trim() || undefined,
-          seasonNumber: selectedSeason,
-          episodeNumber: Number.isInteger(epNum) && epNum! > 0 ? epNum : undefined,
+          mediaType,
+          customKeyword,
+          selectedSeason,
+          selectedEpisode,
           storageId,
         }),
       });
@@ -347,14 +394,21 @@ export function TitleResourcePanel({
       const contentType = response.headers.get("content-type") ?? "";
       if (contentType.includes("application/x-ndjson") && response.body) {
         await consumeResourceNdjsonStream(response.body, (event) => {
+          if (seq !== requestSeqRef.current || controller.signal.aborted) return;
           setState((prev) => mapResourceStreamEvent(event, prev));
         });
       } else {
         const body = await response.json().catch(() => ({}));
+        if (seq !== requestSeqRef.current || controller.signal.aborted) return;
         setState((prev) => mapResourceResponse(response.status, body, prev));
       }
     } catch (error) {
+      if (seq !== requestSeqRef.current || controller.signal.aborted) return;
       setState({ kind: "error", message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
     }
   }, [tmdbId, mediaType, customKeyword, selectedSeason, selectedEpisode, storageId, resetActions]);
 

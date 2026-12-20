@@ -1542,7 +1542,13 @@ describe("runNextQueuedWorkflow — queued runs going side by side", () => {
   });
 
   it("hands the drain's claim options to every queued runner", async () => {
-    await boot();
+    const repository = await boot();
+    vi.spyOn(repository, "listActiveWorkflowRuns").mockResolvedValue([
+      {
+        workflowRun: { id: "run_q", kind: "movie_init", status: "queued" },
+        connectedStorageId: "cs_other",
+      } as never,
+    ]);
     const claim = { excludeConnectedStorageIds: ["cs_115"], excludeUnbound: true, onClaimed: vi.fn() };
 
     expect(await rt.runNextQueuedWorkflow(claim)).toEqual({ status: "idle" });
@@ -1559,6 +1565,12 @@ describe("runNextQueuedWorkflow — queued runs going side by side", () => {
 
   it("pushes only the finished run's notifications, not those of a run going beside it", async () => {
     const repository = await boot();
+    vi.spyOn(repository, "listActiveWorkflowRuns").mockResolvedValue([
+      {
+        workflowRun: { id: "run_115", kind: "movie_init", status: "queued" },
+        connectedStorageId: "cs_115",
+      } as never,
+    ]);
     const event = (id: string, workflowRunId: string) => ({
       id,
       workflowRunId,
@@ -1587,6 +1599,12 @@ describe("runNextQueuedWorkflow — queued runs going side by side", () => {
   it("a series run pushes the notifications on its per-season record too", async () => {
     // Series init saves its notifications on `${runId}_s${n}` (see runner-v2).
     const repository = await boot();
+    vi.spyOn(repository, "listActiveWorkflowRuns").mockResolvedValue([
+      {
+        workflowRun: { id: "run_series", kind: "type1_package_init", status: "queued" },
+        connectedStorageId: "cs_115",
+      } as never,
+    ]);
     const event = (id: string, workflowRunId: string) => ({
       id,
       workflowRunId,

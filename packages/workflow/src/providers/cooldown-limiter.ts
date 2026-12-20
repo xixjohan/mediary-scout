@@ -14,19 +14,25 @@
  *
  * The clock is injected so cooldown boundaries are tested without waiting.
  */
+const DEFAULT_MAX_ENTRIES = 2000;
+
 export interface CooldownLimiterOptions {
   /** Injectable clock (ms since epoch). */
   now: () => number;
   cooldownMs: number;
+  /** Maximum tracked keys before expired pruning / oldest eviction (default 2000). */
+  maxEntries?: number | undefined;
 }
 
 export class CooldownLimiter {
   private readonly lastAllowed = new Map<string, number>();
+  private readonly maxEntries: number;
 
   constructor(private readonly options: CooldownLimiterOptions) {
     if (!Number.isFinite(options.cooldownMs) || options.cooldownMs <= 0) {
       throw new Error("CooldownLimiter: cooldownMs must be a positive number");
     }
+    this.maxEntries = Math.max(1, Math.floor(options.maxEntries ?? DEFAULT_MAX_ENTRIES));
   }
 
   /**
@@ -41,6 +47,16 @@ export class CooldownLimiter {
     if (last !== undefined && at - last < this.options.cooldownMs) {
       return false;
     }
+    if (this.lastAllowed.has(key)) {
+      this.lastAllowed.delete(key);
+    } else if (this.lastAllowed.size >= this.maxEntries) {
+      this.pruneExpired(at);
+      while (this.lastAllowed.size >= this.maxEntries) {
+        const oldest = this.lastAllowed.keys().next();
+        if (oldest.done) break;
+        this.lastAllowed.delete(oldest.value);
+      }
+    }
     this.lastAllowed.set(key, at);
     return true;
   }
@@ -50,7 +66,11 @@ export class CooldownLimiter {
     const last = this.lastAllowed.get(key);
     if (last === undefined) return 0;
     const remaining = this.options.cooldownMs - (this.options.now() - last);
-    return remaining > 0 ? remaining : 0;
+    if (remaining <= 0) {
+      this.lastAllowed.delete(key);
+      return 0;
+    }
+    return remaining;
   }
 
   /** Live key count — same reason as TitleResourceCache.size: bounded memory. */
@@ -61,5 +81,13 @@ export class CooldownLimiter {
   /** Drop a key's stamp (e.g. after a successful action that should not be throttled). */
   reset(key: string): void {
     this.lastAllowed.delete(key);
+  }
+
+  private pruneExpired(at: number): void {
+    for (const [key, last] of this.lastAllowed) {
+      if (at - last >= this.options.cooldownMs) {
+        this.lastAllowed.delete(key);
+      }
+    }
   }
 }
