@@ -56,6 +56,8 @@ export interface Pan115StorageApi {
   moveItems(input: { fileIds: string[]; targetDirectoryId: string }): Promise<Pan115ActionResult>;
   deleteItems(input: { fileIds: string[] }): Promise<Pan115ActionResult>;
   renameFile(input: { fileId: string; newName: string }): Promise<Pan115ActionResult>;
+  /** True when read calls (`listItems` / `getDirectoryInfo`) are routed to 115 Open API rather than Cookie webapi. */
+  usesOpenReadEngine?(): boolean;
   initUpload?(input: {
     fileName: string;
     fileSize: number;

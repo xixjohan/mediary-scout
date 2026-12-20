@@ -87,7 +87,7 @@ export interface CleanupExtraDirectoriesResult {
 const SEASON_DIR_PATTERN = /^Season\s+(\d+)$/i;
 const PREVIEW_EXTRA_DIR_CONCURRENCY = 4;
 const PREVIEW_SEASON_DIR_CONCURRENCY = 2;
-const PREVIEW_EXTRA_DIR_MAX_DEPTH = 2;
+const PREVIEW_EXTRA_DIR_MAX_DEPTH = 6;
 const MAX_PREVIEW_EXTRA_DIRS = 40;
 
 function isSafeToRemoveDirectory(tree: PackageTreeFile[]): "empty" | "junk" | null {

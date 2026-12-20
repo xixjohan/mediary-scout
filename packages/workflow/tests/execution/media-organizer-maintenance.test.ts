@@ -94,8 +94,8 @@ describe("media-organizer-maintenance", () => {
     expect(plan.stagingWithVideos.map((d) => d.name)).toEqual(["staging-has-video"]);
     expect(plan.categoryMismatch?.currentCategory).toBe("TV");
     expect(plan.categoryMismatch?.expectedCategory).toBe("Anime");
-    expect(mockStorage.listTree).toHaveBeenCalledWith({ directoryId: "stg_empty", maxDepth: 2 });
-    expect(mockStorage.listTree).toHaveBeenCalledWith({ directoryId: "stg_video", maxDepth: 2 });
+    expect(mockStorage.listTree).toHaveBeenCalledWith({ directoryId: "stg_empty", maxDepth: 6 });
+    expect(mockStorage.listTree).toHaveBeenCalledWith({ directoryId: "stg_video", maxDepth: 6 });
   });
 
   it("plans movie rename stripping piracy watermark tag", async () => {
@@ -173,5 +173,31 @@ describe("media-organizer-maintenance", () => {
     expect(cleanRes.removed).toEqual(["staging-old", "JunkDir"]);
     expect(cleanRes.remaining).toEqual(["KeepMe"]);
     expect(removed).toEqual(["stg_1", "empty_wrap"]);
+  });
+
+  it("scans nested staging dirs past depth 2 so deep videos are not falsely marked empty", async () => {
+    const requestedDepths: Array<number | undefined> = [];
+    const mockStorage: Pick<StorageExecutor, "listChildDirectories" | "listTree"> = {
+      listChildDirectories: vi.fn(async () => [{ id: "stg_deep", name: "staging-deep" }]),
+      listTree: vi.fn(async ({ directoryId, maxDepth }) => {
+        requestedDepths.push(maxDepth);
+        if (directoryId === "stg_deep" && (maxDepth === undefined || maxDepth >= 3)) {
+          return [{ providerFileId: "v_deep", path: "Show/Season 1/ep01.mkv", sizeBytes: 500_000_000 }];
+        }
+        return [];
+      }),
+    };
+
+    const plan = await planTvDirectoryMaintenance({
+      storage: mockStorage,
+      showDirectoryId: "show_root",
+      title: "新蝙蝠侠",
+      type: "anime",
+      tmdbId: 2022,
+    });
+
+    expect(requestedDepths[0]).toBeGreaterThanOrEqual(6);
+    expect(plan.cleanups).toEqual([]);
+    expect(plan.stagingWithVideos).toEqual([{ directoryId: "stg_deep", name: "staging-deep" }]);
   });
 });

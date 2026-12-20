@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { mapWithConcurrency } from "@media-track/shared";
 import {
   buildOrganizeRun,
   executeOrganizePlan,
@@ -429,9 +430,13 @@ async function organizeNonEmptyStagingDirs(input: {
   const placedEpisodes: string[] = [];
   let archivedCount = 0;
   let organizedCount = 0;
-  for (const st of input.stagingDirs) {
+  const probed = await mapWithConcurrency(input.stagingDirs, 4, async (st) => {
     const stTree = await input.storage.listTree({ directoryId: st.id }).catch(() => null);
-    if (stTree && !stTree.some((f: { path: string }) => isVideoFile(f.path))) {
+    const hasVideo = !stTree || stTree.some((f: { path: string }) => isVideoFile(f.path));
+    return { st, hasVideo };
+  });
+  for (const { st, hasVideo } of probed) {
+    if (!hasVideo) {
       continue;
     }
     organizedCount += 1;

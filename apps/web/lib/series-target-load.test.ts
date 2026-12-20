@@ -46,4 +46,35 @@ describe("loadSeriesTargetWithCache", () => {
     expect(await get(4)).toEqual(target);
     expect(loads).toBe(2);
   });
+
+  it("caches TMDB 404 misses in durable cache without emitting console.warn", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const store = new Map<string, unknown>();
+    let loads = 0;
+    const durable: DurableJsonCache = {
+      getJson: async <T>(key: string) => (store.has(key) ? (store.get(key) as T) : null),
+      setJson: async (key: string, value: unknown) => {
+        store.set(key, value);
+      },
+    };
+    const notFound = new Error("All 2 TMDB access(es) returned HTTP 404");
+    notFound.name = "TmdbNotFoundError";
+
+    expect(
+      await loadSeriesTargetWithCache(693134, durable, async () => {
+        loads += 1;
+        throw notFound;
+      }),
+    ).toBeNull();
+    expect(loads).toBe(1);
+    expect(warnSpy).not.toHaveBeenCalled();
+
+    expect(
+      await loadSeriesTargetWithCache(693134, durable, async () => {
+        loads += 1;
+        throw notFound;
+      }),
+    ).toBeNull();
+    expect(loads).toBe(1);
+  });
 });

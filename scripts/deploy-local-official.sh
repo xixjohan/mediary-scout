@@ -394,6 +394,25 @@ done
   if [[ "${SKIP_BUILD:-0}" == "1" ]]; then
     ok "已跳过镜像构建 (SKIP_BUILD=1)，直接复用已有镜像: $LOCAL_PROD_IMAGE"
   else
+    # 磁盘水位预检：可用空间 < 8GB 时仅安全清理悬空镜像与构建缓存，绝不触碰带标签镜像/容器/数据卷
+    remote_sh <<'EOF'
+set -euo pipefail
+DOCKER_ROOT="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)"
+FREE_KB="$(df -Pk "$DOCKER_ROOT" 2>/dev/null | awk 'NR==2 {print $4}' || df -Pk / | awk 'NR==2 {print $4}')"
+FREE_GB=$(( FREE_KB / 1024 / 1024 ))
+if (( FREE_GB < 8 )); then
+  echo "[WARN] 远程 Docker 磁盘剩余 ${FREE_GB}GB (<8GB)，安全清理构建缓存与悬空镜像..."
+  docker builder prune -f >/dev/null || true
+  docker image prune -f >/dev/null || true
+  FREE_KB="$(df -Pk "$DOCKER_ROOT" 2>/dev/null | awk 'NR==2 {print $4}' || df -Pk / | awk 'NR==2 {print $4}')"
+  FREE_GB=$(( FREE_KB / 1024 / 1024 ))
+  echo "[OK] 清理后剩余 ${FREE_GB}GB"
+fi
+if (( FREE_GB < 4 )); then
+  echo "[ERROR] 远程磁盘剩余仅 ${FREE_GB}GB (<4GB)，已中止构建以防 ENOSPC" >&2
+  exit 1
+fi
+EOF
     remote_sh <<EOF
 set -euo pipefail
 DOCKER_BUILDKIT=0 docker build ${BUILD_ARGS_STR} -f "$REMOTE_WORKDIR/Dockerfile" -t "$LOCAL_PROD_IMAGE" "$REMOTE_WORKDIR"

@@ -67,6 +67,7 @@ const DEFAULT_VIDEO_EXTENSIONS = [
 const DEFAULT_PAN115_RISK_PATTERNS = [
   /请求.*频繁/,
   /访问.*阻断/,
+  /已达到当前访问上限/,
   /安全威胁/,
   /风控/,
   /频控/,
@@ -74,6 +75,13 @@ const DEFAULT_PAN115_RISK_PATTERNS = [
   /too\s*many\s*requests/i,
   /throttl/i,
 ];
+
+const PAN115_OPEN_READ_OPERATIONS: ReadonlySet<Pan115Operation> = new Set<Pan115Operation>([
+  "listItems",
+  "getDirectoryInfo",
+]);
+
+const DEFAULT_PAN115_OPEN_READ_DELAY_MS = 350;
 
 type Pan115Operation = keyof Pan115StorageApi;
 
@@ -194,6 +202,8 @@ export interface Pan115ApiGuardEvent {
 
 export interface Pan115ApiGuardOptions {
   minDelayMs?: number;
+  /** Minimum spacing for Open API read calls (`listItems` / `getDirectoryInfo`). Defaults to `minDelayMs` when omitted; production sets 350ms (~2.8 QPS). */
+  openReadDelayMs?: number;
   maxCallsPerOperation?: number;
   /** Calls held back from TRANSFER-class operations (receiveShare / addOfflineTask):
    *  they are refused once callCount reaches maxCallsPerOperation − this value,
@@ -223,6 +233,7 @@ export class Pan115RiskControlError extends Error {
 
 export class Pan115ApiGuard {
   private readonly minDelayMs: number;
+  private readonly openReadDelayMs: number;
   private readonly maxCallsPerOperation: number;
   private readonly transferReserveCalls: number;
   private readonly harnessReserveCalls: number;
@@ -233,12 +244,15 @@ export class Pan115ApiGuard {
   private readonly onEvent: (event: Pan115ApiGuardEvent) => void;
   /** 恒定间隔限速（任务单 S3.3）：minDelayMs 的权威执行者。 */
   private readonly pacer: LeakyBucketPacer;
+  /** Open API 只读列表专用限速器：免受 Cookie 1200ms 防封间隔拖累。 */
+  private readonly openReadPacer: LeakyBucketPacer;
   private callCount = 0;
   private cleanupDepth = 0;
   private circuitOpenReason: string | null = null;
 
   constructor(options: Pan115ApiGuardOptions = {}) {
     this.minDelayMs = options.minDelayMs ?? 0;
+    this.openReadDelayMs = options.openReadDelayMs ?? this.minDelayMs;
     this.maxCallsPerOperation = options.maxCallsPerOperation ?? 80;
     this.transferReserveCalls = Math.max(0, options.transferReserveCalls ?? 0);
     this.harnessReserveCalls = Math.max(0, options.harnessReserveCalls ?? 0);
@@ -250,6 +264,11 @@ export class Pan115ApiGuard {
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.pacer = new LeakyBucketPacer({
       intervalMs: this.minDelayMs,
+      clock: this.now,
+      sleep: (ms) => this.sleep(ms),
+    });
+    this.openReadPacer = new LeakyBucketPacer({
+      intervalMs: this.openReadDelayMs,
       clock: this.now,
       sleep: (ms) => this.sleep(ms),
     });
@@ -311,9 +330,13 @@ export class Pan115ApiGuard {
     this.assertBudget(operation);
   }
 
-  async run<T>(operation: Pan115Operation, call: () => Promise<T>): Promise<T> {
+  async run<T>(
+    operation: Pan115Operation,
+    call: () => Promise<T>,
+    options?: { useOpenReadPacer?: boolean },
+  ): Promise<T> {
     this.assertCircuitClosed(operation);
-    await this.applyDelay(operation);
+    await this.applyDelay(operation, Boolean(options?.useOpenReadPacer));
     this.assertBudget(operation);
     this.callCount += 1;
 
@@ -342,13 +365,14 @@ export class Pan115ApiGuard {
     );
   }
 
-  private async applyDelay(operation: Pan115Operation): Promise<void> {
-    if (this.minDelayMs <= 0) {
+  private async applyDelay(operation: Pan115Operation, useOpenReadPacer: boolean): Promise<void> {
+    const activeDelayMs = useOpenReadPacer ? this.openReadDelayMs : this.minDelayMs;
+    if (activeDelayMs <= 0) {
       return;
     }
-    // 限速原语化（任务单 S3.3）：恒定间隔由共享的 LeakyBucketPacer 负责，
-    // 这里只保留可观测事件。行为与旧的内联算术一致（1200ms 默认 / env 覆盖）。
-    const delayMs = this.pacer.pendingDelayMs();
+    const activePacer = useOpenReadPacer ? this.openReadPacer : this.pacer;
+    // 限速原语化（任务单 S3.3）：Cookie 维持 1200ms 防封，Open API 只读使用独立 350ms 漏桶。
+    const delayMs = activePacer.pendingDelayMs();
     if (delayMs > 0) {
       this.onEvent({
         kind: "delay",
@@ -357,7 +381,7 @@ export class Pan115ApiGuard {
         message: `waiting ${delayMs}ms before ${operation}`,
       });
     }
-    await this.pacer.wait();
+    await activePacer.wait();
   }
 
   private assertBudget(operation: Pan115Operation): void {
@@ -1539,7 +1563,11 @@ export class Storage115Executor implements StorageExecutor {
    *  real server-side fetch) — it is never stored, logged or persisted. */
   private async callApi<T>(operation: Pan115Operation, call: () => Promise<T>, url?: string): Promise<T> {
     this.driveMeter.record("pan115", operation, url);
-    return this.apiGuard.run(operation, call);
+    const useOpenReadPacer =
+      PAN115_OPEN_READ_OPERATIONS.has(operation) &&
+      typeof this.api.usesOpenReadEngine === "function" &&
+      this.api.usesOpenReadEngine();
+    return this.apiGuard.run(operation, call, { useOpenReadPacer });
   }
 }
 
@@ -1589,6 +1617,8 @@ export function createProtectedStorage115Executor(
     // recursive post-transfer verification listings.
     executorOptions.apiGuardOptions = {
       minDelayMs: positiveIntFromEnv(env["MEDIA_TRACK_115_MIN_DELAY_MS"]) ?? 1_200,
+      openReadDelayMs:
+        positiveIntFromEnv(env["MEDIA_TRACK_115_OPEN_READ_DELAY_MS"]) ?? DEFAULT_PAN115_OPEN_READ_DELAY_MS,
       // HARD limit (throws Pan115RiskControlError) — default 300, configurable here.
       // The agent is cut off PAN115_HARNESS_RESERVE_CALLS earlier (apiCallBudget)
       // and gets a SOFT wrap-up warning at budgetSoftThreshold(apiCallBudget).

@@ -168,10 +168,14 @@ export async function getTitleHubView(tmdbId: number, storageId?: string): Promi
   const repository = getWorkflowRepository();
   const scope = await getActiveWorkspaceScope(storageId);
   await ensureDemoSeeded(repository);
-  const trackedStates = (await repository.listTrackedSeasonStates(scope)).filter(
-    // tv AND anime are season-shaped detail pages; only movies are excluded.
-    (state) => state.title.tmdbId === tmdbId && state.title.type !== "movie",
+  const allForTitle = (await repository.listTrackedSeasonStates(scope)).filter(
+    (state) => state.title.tmdbId === tmdbId,
   );
+  // tv AND anime are season-shaped detail pages; movies never need a TV TMDB probe.
+  const trackedStates = allForTitle.filter((state) => state.title.type !== "movie");
+  if (trackedStates.length === 0 && allForTitle.some((state) => state.title.type === "movie")) {
+    return null;
+  }
   const target = await seriesTargetFor(tmdbId);
   if (trackedStates.length === 0 && target === null) {
     return null;

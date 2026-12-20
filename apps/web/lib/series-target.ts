@@ -18,6 +18,17 @@ import {
 
 const SERIES_TARGET_TTL_MS = 6 * 60 * 60 * 1000;
 const SERIES_TARGET_MISS_TTL_MS = 60_000;
+const SERIES_TARGET_DURABLE_MISS_TTL_MS = 10 * 60 * 1000;
+
+type CachedSeriesTarget = PreparedSeriesTarget | { readonly __notFound: true };
+
+function isNotFoundSentinel(value: CachedSeriesTarget): value is { readonly __notFound: true } {
+  return "__notFound" in value && value.__notFound === true;
+}
+
+function isTmdbNotFoundError(error: unknown): boolean {
+  return error instanceof Error && (error.name === "TmdbNotFoundError" || (error as { status?: unknown }).status === 404);
+}
 
 let durableTargetCache: DurableJsonCache | null = null;
 function getDurableTargetCache(): DurableJsonCache {
@@ -31,17 +42,29 @@ export async function loadSeriesTargetWithCache(
   durable: DurableJsonCache,
   fetchTarget: (tmdbId: number) => Promise<PreparedSeriesTarget | null>,
 ): Promise<PreparedSeriesTarget | null> {
-  const fromDb = await durable.getJson<PreparedSeriesTarget>(`series-target:${tmdbId}`);
-  if (fromDb) return fromDb;
+  const fromDb = await durable.getJson<CachedSeriesTarget>(`series-target:${tmdbId}`);
+  if (fromDb) {
+    return isNotFoundSentinel(fromDb) ? null : fromDb;
+  }
   let value: PreparedSeriesTarget | null;
+  let isNotFound = false;
   try {
     value = await fetchTarget(tmdbId);
   } catch (error) {
-    console.warn(`[series-target] failed to fetch TMDB target for ${tmdbId}`, error);
-    return null;
+    if (isTmdbNotFoundError(error)) {
+      value = null;
+      isNotFound = true;
+    } else {
+      console.warn(`[series-target] failed to fetch TMDB target for ${tmdbId}`, error);
+      return null;
+    }
   }
   try {
-    await durable.setJson(`series-target:${tmdbId}`, value, SERIES_TARGET_TTL_MS);
+    if (isNotFound) {
+      await durable.setJson(`series-target:${tmdbId}`, { __notFound: true }, SERIES_TARGET_DURABLE_MISS_TTL_MS);
+    } else {
+      await durable.setJson(`series-target:${tmdbId}`, value, SERIES_TARGET_TTL_MS);
+    }
   } catch (error) {
     console.error(
       `[media-track] series-target cache write failed for ${tmdbId}: ${error instanceof Error ? error.message : String(error)}`,

@@ -32,6 +32,7 @@ export class Pan115UnifiedStorageApi implements Pan115StorageApi {
   private readonly mode: Pan115EngineMode;
   private readonly onFallback?: ((operation: string, error: unknown) => void) | undefined;
   private readonly parentMap = new Map<string, { parentId: string; name: string }>();
+  private openFallbackCooldownUntil = 0;
 
   constructor(options: Pan115UnifiedStorageApiOptions) {
     this.cookieApi = options.cookieApi;
@@ -47,6 +48,11 @@ export class Pan115UnifiedStorageApi implements Pan115StorageApi {
   /** 获取当前运行模式 */
   getEngineMode(): Pan115EngineMode {
     return this.mode;
+  }
+
+  /** 是否当前由 Open API 承担只读列表请求（失败降级 Cookie 后 60s 内回退至保守限速）。 */
+  usesOpenReadEngine(): boolean {
+    return Boolean(this.openApi) && Date.now() >= this.openFallbackCooldownUntil;
   }
 
   /** 访问底层的 OpenClient 实例 (用于 STRM 直链解析等专用场景) */
@@ -86,6 +92,7 @@ export class Pan115UnifiedStorageApi implements Pan115StorageApi {
         return await this.openApi.listItems({ directoryId: input.directoryId, limit: 1000 });
       } catch (err) {
         if (this.cookieApi) {
+          this.openFallbackCooldownUntil = Date.now() + 60_000;
           this.onFallback?.("listItems", err);
           return await this.cookieApi.listItems(input);
         }
