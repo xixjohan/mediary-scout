@@ -166,14 +166,23 @@ export async function fetchFeedCards(
       { deadAccesses },
     );
     return mapTrendingResults(raw, kind);
-  } catch {
+  } catch (err) {
+    console.warn(`[trending] fetchFeedCards(${kind}, page=${page}) failed:`, err instanceof Error ? err.message : String(err));
     return [];
   }
 }
 
+export type DiscoverFeedStatus = "ok" | "timeout" | "error";
+
+export interface DiscoverFeedResult {
+  cards: TrendingCard[];
+  status: DiscoverFeedStatus;
+}
+
 const TRENDING_CACHE_TTL_MS = 15 * 60 * 1000;
-const TRENDING_FAILURE_BACKOFF_MS = 2 * 60 * 1000;
-const TRENDING_FETCH_TIMEOUT_MS = 3500;
+const TRENDING_FAILURE_BACKOFF_MS = 15 * 1000;
+const TRENDING_FETCH_TIMEOUT_MS = 5000;
+const DISCOVER_FETCH_TIMEOUT_MS = 10_000;
 const discoverFeedCache = new BoundedTtlMap<string, TrendingCard[]>({
   maxEntries: 100,
   ttlMs: TRENDING_CACHE_TTL_MS,
@@ -210,7 +219,8 @@ export async function getTrending(kind: TrendingKind): Promise<TrendingCard[]> {
       sliced.length > 0 ? TRENDING_CACHE_TTL_MS : TRENDING_FAILURE_BACKOFF_MS,
     );
     return sliced;
-  } catch {
+  } catch (err) {
+    console.warn(`[trending] getTrending(${kind}) failed:`, err instanceof Error ? err.message : String(err));
     return [];
   }
 }
@@ -335,12 +345,12 @@ export function buildDiscoverQuery(
   return query;
 }
 
-export async function fetchDiscoverCards(
+async function fetchDiscoverCardsWithStatus(
   accesses: unknown,
   mediaType: "movie" | "tv",
   params?: DiscoverFilterParams,
   deadAccesses = new Set<string>(),
-): Promise<TrendingCard[]> {
+): Promise<DiscoverFeedResult> {
   try {
     const path = mediaType === "movie" ? "discover/movie" : "discover/tv";
     const page = params?.page ?? 1;
@@ -352,21 +362,41 @@ export async function fetchDiscoverCards(
       pageNumbers.push(p);
     }
 
-    const responses = await Promise.all(
+    const settled = await Promise.allSettled(
       pageNumbers.map((p) => {
         const query = buildDiscoverQuery(mediaType, { ...params, page: p });
         return fetchTmdbList(accesses as Parameters<typeof fetchTmdbList>[0], path, query, { deadAccesses });
       }),
     );
 
-    const allCards = responses.flatMap((raw) =>
-      mapTrendingResults(raw, mediaType === "movie" ? "movie" : "tv"),
+    const fulfilled = settled.filter(
+      (item): item is PromiseFulfilledResult<unknown> => item.status === "fulfilled",
+    );
+    const allCards = fulfilled.flatMap((res) =>
+      mapTrendingResults(res.value, mediaType === "movie" ? "movie" : "tv"),
     );
 
-    return allCards.slice(sliceStart, sliceEnd);
-  } catch {
-    return [];
+    if (fulfilled.length === 0 && settled.length > 0) {
+      const rejected = settled.find((item): item is PromiseRejectedResult => item.status === "rejected");
+      const msg = String(rejected?.reason ?? "");
+      return { cards: [], status: /timeout|abort/i.test(msg) ? "timeout" : "error" };
+    }
+
+    return { cards: allCards.slice(sliceStart, sliceEnd), status: "ok" };
+  } catch (error) {
+    const msg = String(error ?? "");
+    return { cards: [], status: /timeout|abort/i.test(msg) ? "timeout" : "error" };
   }
+}
+
+export async function fetchDiscoverCards(
+  accesses: unknown,
+  mediaType: "movie" | "tv",
+  params?: DiscoverFilterParams,
+  deadAccesses = new Set<string>(),
+): Promise<TrendingCard[]> {
+  const result = await fetchDiscoverCardsWithStatus(accesses, mediaType, params, deadAccesses);
+  return result.cards;
 }
 
 function hasDynamicFilter(params?: DiscoverFilterParams): boolean {
@@ -401,35 +431,55 @@ function shouldUseDiscoverFeed(filterParams?: DiscoverFilterParams): boolean {
   return page > 1 || pageSize > 20;
 }
 
+function mergeFeedStatuses(results: DiscoverFeedResult[]): DiscoverFeedStatus {
+  if (results.some((r) => r.cards.length > 0)) return "ok";
+  if (results.some((r) => r.status === "timeout")) return "timeout";
+  if (results.some((r) => r.status === "error")) return "error";
+  return "ok";
+}
+
+function perTypeParamsForInterleave(filterParams?: DiscoverFilterParams): DiscoverFilterParams | undefined {
+  if (!filterParams) return undefined;
+  if ((filterParams.page ?? 1) !== 1) return filterParams;
+  // Interleaving movie + tv page 1 already yields up to 40 items (> default pageSize 30),
+  // avoiding doubling proxy load with unnecessary page=2 requests.
+  return { ...filterParams, pageSize: Math.min(normalizePageSize(filterParams.pageSize), 20) };
+}
+
 async function fetchMediaFeed(
   accesses: unknown,
   mediaType: "movie" | "tv",
   filterParams?: DiscoverFilterParams,
   deadAccesses = new Set<string>(),
-): Promise<TrendingCard[]> {
+): Promise<DiscoverFeedResult> {
   if (shouldUseDiscoverFeed(filterParams)) {
-    return fetchDiscoverCards(accesses, mediaType, filterParams, deadAccesses);
+    return fetchDiscoverCardsWithStatus(accesses, mediaType, filterParams, deadAccesses);
   }
-  return fetchFeedCards(accesses, mediaType, filterParams?.page ?? 1, deadAccesses);
+  const cards = await fetchFeedCards(accesses, mediaType, filterParams?.page ?? 1, deadAccesses);
+  return { cards, status: "ok" };
 }
 
 async function fetchTypedFeedCards(
   accesses: unknown,
   filterParams?: DiscoverFilterParams,
   deadAccesses = new Set<string>(),
-): Promise<TrendingCard[] | null> {
+): Promise<DiscoverFeedResult | null> {
   const type = filterParams?.type;
   if (!type || type === "all") return null;
 
   if (type === "documentary" || type === "anime") {
-    const [movieCards, tvCards] = await Promise.all([
-      fetchDiscoverCards(accesses, "movie", filterParams, deadAccesses),
-      fetchDiscoverCards(accesses, "tv", filterParams, deadAccesses),
+    const perType = perTypeParamsForInterleave(filterParams);
+    const [movieRes, tvRes] = await Promise.all([
+      fetchDiscoverCardsWithStatus(accesses, "movie", perType, deadAccesses),
+      fetchDiscoverCardsWithStatus(accesses, "tv", perType, deadAccesses),
     ]);
-    return interleaveFeeds([movieCards, tvCards]);
+    return {
+      cards: interleaveFeeds([movieRes.cards, tvRes.cards]),
+      status: mergeFeedStatuses([movieRes, tvRes]),
+    };
   }
   if (type === "variety") {
-    return fetchDiscoverCards(accesses, "tv", filterParams, deadAccesses);
+    return fetchDiscoverCardsWithStatus(accesses, "tv", filterParams, deadAccesses);
   }
   if (type === "movie" || type === "tv") {
     return fetchMediaFeed(accesses, type, filterParams, deadAccesses);
@@ -440,25 +490,30 @@ async function fetchTypedFeedCards(
 async function fetchRawFeedPool(
   accesses: unknown,
   filterParams?: DiscoverFilterParams,
-): Promise<TrendingCard[]> {
+): Promise<DiscoverFeedResult> {
   const deadAccesses = new Set<string>();
-  const typedCards = await fetchTypedFeedCards(accesses, filterParams, deadAccesses);
-  if (typedCards !== null) {
-    return typedCards;
+  const typedResult = await fetchTypedFeedCards(accesses, filterParams, deadAccesses);
+  if (typedResult !== null) {
+    return typedResult;
   }
 
   const page = filterParams?.page ?? 1;
 
   if (hasDynamicFilter(filterParams)) {
-    const [movieCards, tvCards] = await Promise.all([
-      fetchDiscoverCards(accesses, "movie", filterParams, deadAccesses),
-      fetchDiscoverCards(accesses, "tv", filterParams, deadAccesses),
+    const perType = perTypeParamsForInterleave(filterParams);
+    const [movieRes, tvRes] = await Promise.all([
+      fetchDiscoverCardsWithStatus(accesses, "movie", perType, deadAccesses),
+      fetchDiscoverCardsWithStatus(accesses, "tv", perType, deadAccesses),
     ]);
-    return interleaveFeeds([movieCards, tvCards]);
+    return {
+      cards: interleaveFeeds([movieRes.cards, tvRes.cards]),
+      status: mergeFeedStatuses([movieRes, tvRes]),
+    };
   }
 
   if (shouldServeTrendingOnly(filterParams) && filterParams?.trending) {
-    return fetchFeedCards(accesses, filterParams.trending, page, deadAccesses);
+    const cards = await fetchFeedCards(accesses, filterParams.trending, page, deadAccesses);
+    return { cards, status: "ok" };
   }
 
   const [movieCards, tvCards, animeCards] = await Promise.all([
@@ -466,7 +521,70 @@ async function fetchRawFeedPool(
     fetchFeedCards(accesses, "tv", page, deadAccesses),
     fetchFeedCards(accesses, "anime", page, deadAccesses),
   ]);
-  return interleaveFeeds([movieCards, tvCards, animeCards]);
+  return { cards: interleaveFeeds([movieCards, tvCards, animeCards]), status: "ok" };
+}
+
+/**
+ * 复合发现流（含上游状态）：区分“真正无匹配结果”与“TMDB/代理超时或错误”，
+ * 避免上游抖动时页面误导提示“未找到符合筛选条件的作品”。
+ */
+function resolveDiscoverTimeoutMs(filterParams?: DiscoverFilterParams): number {
+  const type = filterParams?.type;
+  if (hasDynamicFilter(filterParams) || type === "documentary" || type === "variety" || type === "anime") {
+    return DISCOVER_FETCH_TIMEOUT_MS;
+  }
+  return TRENDING_FETCH_TIMEOUT_MS;
+}
+
+function filterDiscoverCards(cards: TrendingCard[], filterParams?: DiscoverFilterParams): TrendingCard[] {
+  if (!filterParams) return cards;
+  return cards.filter((card) => {
+    if (filterParams.type && !matchesItemType(card, filterParams.type)) return false;
+    if (filterParams.country && !matchesItemCountry(card, filterParams.country)) return false;
+    if (filterParams.genre && !matchesItemGenre(card, filterParams.genre)) return false;
+    if (filterParams.year && !matchesItemYear(card, filterParams.year)) return false;
+    return true;
+  });
+}
+
+function cacheDiscoverResult(
+  cacheKey: string,
+  sorted: TrendingCard[],
+  status: DiscoverFeedStatus,
+): void {
+  if (sorted.length > 0) {
+    discoverFeedCache.set(cacheKey, sorted, TRENDING_CACHE_TTL_MS);
+  } else if (status === "ok") {
+    discoverFeedCache.set(cacheKey, [], TRENDING_FAILURE_BACKOFF_MS);
+  }
+}
+
+export async function getDiscoverFeedWithMeta(
+  filterParams?: DiscoverFilterParams,
+  doubanMap?: Map<string, { score: number }>,
+): Promise<DiscoverFeedResult> {
+  try {
+    const accountId = await getCurrentAccountId();
+    const canCache = !doubanMap || doubanMap.size === 0;
+    const cacheKey = `${accountId}:${JSON.stringify(filterParams ?? {})}`;
+    const cached = canCache ? discoverFeedCache.get(cacheKey) : undefined;
+    if (cached && cached.length > 0) {
+      return { cards: cached, status: "ok" };
+    }
+    const accesses = await getTmdbAccesses(getAccountScopedSettings(accountId));
+    const rawResult = await withFeedTimeout<DiscoverFeedResult>(
+      fetchRawFeedPool(accesses, filterParams),
+      resolveDiscoverTimeoutMs(filterParams),
+      { cards: [], status: "timeout" },
+    );
+    const pageSize = normalizePageSize(filterParams?.pageSize);
+    const filtered = filterDiscoverCards(rawResult.cards, filterParams);
+    const sorted = sortItems(filtered, filterParams?.sort, doubanMap).slice(0, pageSize);
+    if (canCache) cacheDiscoverResult(cacheKey, sorted, rawResult.status);
+    return { cards: sorted, status: sorted.length > 0 ? "ok" : rawResult.status };
+  } catch {
+    return { cards: [], status: "error" };
+  }
 }
 
 /**
@@ -478,35 +596,6 @@ export async function getDiscoverFeed(
   filterParams?: DiscoverFilterParams,
   doubanMap?: Map<string, { score: number }>,
 ): Promise<TrendingCard[]> {
-  try {
-    const accountId = await getCurrentAccountId();
-    const canCache = !doubanMap || doubanMap.size === 0;
-    const cacheKey = `${accountId}:${JSON.stringify(filterParams ?? {})}`;
-    if (canCache) {
-      const cached = discoverFeedCache.get(cacheKey);
-      if (cached !== undefined) return cached;
-    }
-    const accesses = await getTmdbAccesses(getAccountScopedSettings(accountId));
-    const rawCards = await withFeedTimeout(fetchRawFeedPool(accesses, filterParams), TRENDING_FETCH_TIMEOUT_MS, []);
-    const filtered = rawCards.filter((card) => {
-      if (filterParams?.type && !matchesItemType(card, filterParams.type)) return false;
-      if (filterParams?.country && !matchesItemCountry(card, filterParams.country)) return false;
-      if (filterParams?.genre && !matchesItemGenre(card, filterParams.genre)) return false;
-      if (filterParams?.year && !matchesItemYear(card, filterParams.year)) return false;
-      return true;
-    });
-
-    const pageSize = normalizePageSize(filterParams?.pageSize);
-    const sorted = sortItems(filtered, filterParams?.sort, doubanMap).slice(0, pageSize);
-    if (canCache) {
-      discoverFeedCache.set(
-        cacheKey,
-        sorted,
-        sorted.length > 0 ? TRENDING_CACHE_TTL_MS : TRENDING_FAILURE_BACKOFF_MS,
-      );
-    }
-    return sorted;
-  } catch {
-    return [];
-  }
+  const result = await getDiscoverFeedWithMeta(filterParams, doubanMap);
+  return result.cards;
 }

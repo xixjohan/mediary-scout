@@ -1206,3 +1206,85 @@
 .trending-card:hover .trending-poster {
   border-color: var(--border-strong, #3a3a40);
 }
+.trending-card-wrap {
+  position: relative;
+}
+.trending-quick-sub {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(15, 17, 21, 0.78);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+.trending-quick-sub:hover:not(:disabled) {
+  transform: scale(1.08);
+  background: var(--accent, #22c55e);
+  border-color: var(--accent, #22c55e);
+  color: #0b110d;
+}
+.trending-quick-sub.is-tracked {
+  background: rgba(34, 197, 94, 0.85);
+  border-color: rgba(34, 197, 94, 0.9);
+  color: #07120a;
+  cursor: default;
+}
+.trending-quick-sub.is-acquiring {
+  background: rgba(59, 130, 246, 0.82);
+  border-color: rgba(96, 165, 250, 0.9);
+  color: #fff;
+  cursor: default;
+}
+.quick-sub-toast {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1000;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(92vw, 440px);
+  padding: 10px 14px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-strong, #3a3a40);
+  background: var(--surface-1, #17171a);
+  color: var(--text, #f4f4f5);
+  font-size: 13px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+.quick-sub-toast.is-warn {
+  border-color: rgba(250, 204, 21, 0.45);
+  color: #fde68a;
+}
+.quick-sub-toast-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong, #3a3a40);
+  background: rgba(34, 197, 94, 0.16);
+  color: var(--accent, #22c55e);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.quick-sub-toast-close {
+  border: none;
+  background: transparent;
+  color: var(--text-muted, #8a8a84);
+  cursor: pointer;
+  display: inline-flex;
+  padding: 2px;
+}

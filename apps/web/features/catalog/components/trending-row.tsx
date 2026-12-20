@@ -2,9 +2,12 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { Film, RefreshCw, Search, Star } from "lucide-react";
 import { showHref } from "@media-track/workflow";
-import { getDiscoverFeed, type TrendingKind } from "../../../lib/trending";
-import { getDoubanRatings } from "../../../lib/douban-rating";
+import { getDiscoverFeedWithMeta, type TrendingCard, type TrendingKind } from "../../../lib/trending";
+import { getDoubanRatings } from "../core/douban-rating";
+import { getInProgressTitles } from "../../../lib/title-hub";
+import { getActiveWorkspaceScope, getWorkflowRepository } from "../../../lib/workflow-runtime";
 import { PaginationBar } from "../../../components/ui/pagination-bar";
+import { QuickSubscribeButton, type QuickSubscribeInitialState } from "./quick-subscribe-button";
 
 const POSTER = "https://image.tmdb.org/t/p/w342";
 
@@ -18,12 +21,13 @@ function cardMediaTypeLabel(genreIds?: number[], mediaType?: string, title?: str
   return mediaType === "movie" ? "电影" : "剧集";
 }
 
-function isFilterSpecified(p?: { type?: string; country?: string; genre?: string; year?: string; page?: number }): boolean {
+function isFilterSpecified(p?: { type?: string; country?: string; genre?: string; year?: string; sort?: string; page?: number }): boolean {
   if (!p) return false;
   if (p.type && p.type !== "all") return true;
   if (p.country && p.country !== "all") return true;
   if (p.genre && p.genre !== "all") return true;
   if (p.year && p.year !== "all") return true;
+  if (p.sort && p.sort !== "popularity") return true;
   return Boolean(p.page && p.page > 1);
 }
 
@@ -51,18 +55,28 @@ function TrendingRatingBadge({
   return null;
 }
 
+function resolveCardMediaType(card: TrendingCard): "movie" | "tv" | "anime" {
+  if (card.mediaType === "movie") return "movie";
+  if (card.genreIds?.includes(16) || /[\u3040-\u309F\u30A0-\u30FF]/.test(card.title)) {
+    return "anime";
+  }
+  return "tv";
+}
+
 function TrendingCardItem({
   card,
   index,
   basePath,
   storageId,
   douban,
+  initialState = "none",
 }: {
-  card: Awaited<ReturnType<typeof getDiscoverFeed>>[number];
+  card: TrendingCard;
   index: number;
   basePath: string;
   storageId?: string | undefined;
   douban?: { score: number } | undefined;
+  initialState?: QuickSubscribeInitialState | undefined;
 }) {
   const typeLabel = cardMediaTypeLabel(card.genreIds, card.mediaType, card.title);
   // 海报直达优化：持有 tmdbId 时直接直达详情页，避免按片名二次重新搜索的冗余跳转与混淆
@@ -71,29 +85,42 @@ function TrendingCardItem({
   const href = card.tmdbId
     ? showHref(card.tmdbId, "search", activeStorageId, card.mediaType)
     : `${basePath}?q=${encodeURIComponent(card.title)}`;
+  const resolvedType = resolveCardMediaType(card);
 
   return (
-    <Link
-      prefetch={false}
-      key={`${card.mediaType}_${card.tmdbId}`}
-      className="trending-card"
-      href={href}
-    >
-      <div className="trending-poster">
-        {card.posterPath ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={`${POSTER}${card.posterPath}`} alt="" loading="lazy" />
-        ) : (
-          <Film size={24} aria-hidden />
-        )}
-        <span className="trending-rank">#{index + 1}</span>
-      </div>
-      <span className="trending-title">{card.title}</span>
-      <span className="trending-meta">
-        {card.year ?? "—"} · {typeLabel}
-        <TrendingRatingBadge douban={douban} voteAverage={card.voteAverage} />
-      </span>
-    </Link>
+    <div className="trending-card-wrap">
+      <Link
+        prefetch={false}
+        className="trending-card"
+        href={href}
+      >
+        <div className="trending-poster">
+          {card.posterPath ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={`${POSTER}${card.posterPath}`} alt="" loading="lazy" />
+          ) : (
+            <Film size={24} aria-hidden />
+          )}
+          <span className="trending-rank">#{index + 1}</span>
+        </div>
+        <span className="trending-title">{card.title}</span>
+        <span className="trending-meta">
+          {card.year ?? "—"} · {typeLabel}
+          <TrendingRatingBadge douban={douban} voteAverage={card.voteAverage} />
+        </span>
+      </Link>
+      {card.tmdbId ? (
+        <QuickSubscribeButton
+          tmdbId={card.tmdbId}
+          title={card.title}
+          year={card.year}
+          mediaType={resolvedType}
+          posterPath={card.posterPath}
+          storageId={activeStorageId}
+          initialState={initialState}
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -143,24 +170,37 @@ function TrendingCardsGrid({
   basePath,
   storageId,
   doubanMap,
+  trackedKeys,
+  acquiringKeys,
 }: {
-  cards: Awaited<ReturnType<typeof getDiscoverFeed>>;
+  cards: TrendingCard[];
   basePath: string;
   storageId?: string | undefined;
   doubanMap?: Map<string, { score: number }>;
+  trackedKeys?: Set<string> | undefined;
+  acquiringKeys?: Set<string> | undefined;
 }) {
   return (
     <div className="trending-grid">
-      {cards.map((card, index) => (
-        <TrendingCardItem
-          key={`${card.mediaType}_${card.tmdbId}`}
-          card={card}
-          index={index}
-          basePath={basePath}
-          storageId={storageId}
-          douban={doubanMap?.get(`${card.title}_${card.year ?? ""}`)}
-        />
-      ))}
+      {cards.map((card, index) => {
+        const key = `${card.mediaType}_${card.tmdbId}`;
+        const initialState: QuickSubscribeInitialState = acquiringKeys?.has(key)
+          ? "acquiring"
+          : trackedKeys?.has(key)
+            ? "tracked"
+            : "none";
+        return (
+          <TrendingCardItem
+            key={key}
+            card={card}
+            index={index}
+            basePath={basePath}
+            storageId={storageId}
+            douban={doubanMap?.get(`${card.title}_${card.year ?? ""}`)}
+            initialState={initialState}
+          />
+        );
+      })}
     </div>
   );
 }
@@ -170,16 +210,55 @@ async function RatedTrendingCards({
   basePath,
   storageId,
   pageSize,
+  trackedKeys,
+  acquiringKeys,
 }: {
-  cards: Awaited<ReturnType<typeof getDiscoverFeed>>;
+  cards: TrendingCard[];
   basePath: string;
   storageId?: string | undefined;
   pageSize: number;
+  trackedKeys: Set<string>;
+  acquiringKeys: Set<string>;
 }) {
   const doubanMap = await getDoubanRatings(
     cards.slice(0, pageSize).map((card) => ({ title: card.title, year: card.year })),
   );
-  return <TrendingCardsGrid cards={cards} basePath={basePath} storageId={storageId} doubanMap={doubanMap} />;
+  return (
+    <TrendingCardsGrid
+      cards={cards}
+      basePath={basePath}
+      storageId={storageId}
+      doubanMap={doubanMap}
+      trackedKeys={trackedKeys}
+      acquiringKeys={acquiringKeys}
+    />
+  );
+}
+
+async function loadQuickSubscribeStates(storageId?: string): Promise<{
+  trackedKeys: Set<string>;
+  acquiringKeys: Set<string>;
+}> {
+  const trackedKeys = new Set<string>();
+  const acquiringKeys = new Set<string>();
+  try {
+    const scope = await getActiveWorkspaceScope(storageId);
+    const [tracked, inProgress] = await Promise.all([
+      getWorkflowRepository().listTrackedSeasonStates(scope),
+      getInProgressTitles(storageId),
+    ]);
+    for (const s of tracked) {
+      const kind = s.title.type === "movie" ? "movie" : "tv";
+      trackedKeys.add(`${kind}_${s.title.tmdbId}`);
+    }
+    for (const t of inProgress) {
+      const kind = t.type === "movie" ? "movie" : "tv";
+      acquiringKeys.add(`${kind}_${t.tmdbId}`);
+    }
+  } catch {
+    // Non-fatal: cards still render with default quick-add state.
+  }
+  return { trackedKeys, acquiringKeys };
 }
 
 export async function TrendingRow({
@@ -194,8 +273,23 @@ export async function TrendingRow({
   storageId?: string | undefined;
 }) {
   const pageSize = filterParams?.pageSize ?? 30;
-  const cards = await getDiscoverFeed({ ...filterParams, pageSize, trending: activeKind });
+  const [{ cards, status }, { trackedKeys, acquiringKeys }] = await Promise.all([
+    getDiscoverFeedWithMeta({ ...filterParams, pageSize, trending: activeKind }),
+    loadQuickSubscribeStates(storageId),
+  ]);
   if (cards.length === 0) {
+    if (status === "timeout" || status === "error") {
+      return (
+        <div className="quiet-state">
+          <Search size={24} aria-hidden />
+          <strong>暂时无法获取 TMDB 发现列表</strong>
+          <span>TMDB 上游响应超时或代理节点不可用，请检查代理连通性或稍后重试。</span>
+          <Link prefetch={false} className="primary-button" href="/settings" style={{ marginTop: "0.75rem" }}>
+            前往设置检查代理
+          </Link>
+        </div>
+      );
+    }
     const hasFilter = isFilterSpecified(filterParams);
     return (
       <div className="quiet-state">
@@ -228,8 +322,25 @@ export async function TrendingRow({
           <RefreshCw size={12} aria-hidden /> 每日更新 · 权威双评分
         </span>
       </div>
-      <Suspense fallback={<TrendingCardsGrid cards={cards} basePath={basePath} storageId={storageId} />}>
-        <RatedTrendingCards cards={cards} basePath={basePath} storageId={storageId} pageSize={pageSize} />
+      <Suspense
+        fallback={
+          <TrendingCardsGrid
+            cards={cards}
+            basePath={basePath}
+            storageId={storageId}
+            trackedKeys={trackedKeys}
+            acquiringKeys={acquiringKeys}
+          />
+        }
+      >
+        <RatedTrendingCards
+          cards={cards}
+          basePath={basePath}
+          storageId={storageId}
+          pageSize={pageSize}
+          trackedKeys={trackedKeys}
+          acquiringKeys={acquiringKeys}
+        />
       </Suspense>
       <TrendingRowPagination filterParams={filterParams} count={cards.length} basePath={basePath} />
     </section>

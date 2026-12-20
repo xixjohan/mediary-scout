@@ -66,8 +66,8 @@ export const PRESETS: Record<PresetKind, { label: string; description: string; b
   },
   anime: {
     label: "动漫压制标准",
-    description: "1080p 内嵌优先，排除先行版与枪版",
-    build: (base) => ({ ...base, mustContain: "1080p, 简日内嵌", mustNotContain: "先行版, 枪版" }),
+    description: "1080p 优先，排除先行版与枪版；字幕只做优选不强制",
+    build: (base) => ({ ...base, mustContain: "1080p", mustNotContain: "先行版, 枪版" }),
   },
   custom: {
     label: "自定义微调",
