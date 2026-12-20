@@ -22,18 +22,18 @@
 
 为了彻底解决“正式发版多架构镜像构建过慢”与“日常功能敏捷迭代需要真实 Linux 实机与网盘环境验证”之间的矛盾，系统提供 **双轨制并行部署架构**：
 
-| 维度 | 方案 A：极速开发部署管线 (`-Mode Dev`) | 方案 B：官方正式发布管线 (`-Mode Official`) |
-| :--- | :--- | :--- |
-| **定位** | 日常开发、功能调试、Bug 修复、敏捷实机验收 | 正式发版、合并交付、生产环境发布 |
-| **容器实例** | `mediary-dev` | `mediary` |
-| **对外端口** | **3020** (`-p 3020:3000`) | **3000** (`-p 3000:3000`) |
-| **构建方式** | 远程 Linux 宿主机 Docker 本地快速构建 (`Dockerfile.dev`) | GitHub Actions 云端 Multi-Arch 镜像编译发布 |
-| **镜像标签** | `mediary:dev` | `ghcr.io/xixjohan/mediary-scout:latest` |
-| **代码同步** | **解耦 Git 依赖**，本地工作区 SSH 流式直推 (`tar.exe` -> `ssh`) | Git Commit + Push Tag 触发云端 CI/CD 构建 |
-| **发布耗时** | **约 30 ~ 50 秒**（静态资源热更约 **2 秒**） | **约 20 秒**（直接拉取已编译好的 Release 镜像） |
-| **生产影响** | **完全零影响**（3000 端口生产容器与业务全程保持运行） | 重建 3000 生产容器 |
-| **数据目录** | 独立隔离卷 `mediary-dev-data` | 生产数据卷 `mediaray-data` |
-| **Worker 模式**| `MEDIA_TRACK_WORKER_MODE=inprocess` (单容器闭环) | 生产标准编排 (external 或 inprocess) |
+| 维度 | 方案 A：极速开发部署管线 (`-Mode Dev`) | 方案 B：官方正式发布管线 (`-Mode Official`) | 方案 C：本地快速正式部署管线 (`deploy-local-official.sh` / `-Mode LocalOfficial`) |
+| :--- | :--- | :--- | :--- |
+| **定位** | 日常开发、功能调试、Bug 修复、敏捷实机验收 | 正式发版、合并交付、生产环境发布 | 绕过慢速 GHCR/CI，用生产 `Dockerfile` 本地直建并更新生产容器 |
+| **容器实例** | `mediary-dev` | `mediary` | `mediary` |
+| **对外端口** | **3020** (`-p 3020:3000`) | **3000** (`-p 3000:3000`) | **3000** (`-p 3000:3000`) |
+| **构建方式** | 远程 Linux 宿主机 Docker 本地快速构建 (`Dockerfile.dev`) | GitHub Actions 云端 Multi-Arch 镜像编译发布 | 远程 Linux 宿主机 `DOCKER_BUILDKIT=0` 构建生产多阶段 `Dockerfile` |
+| **镜像标签** | `mediary:dev` | `ghcr.io/xixjohan/mediary-scout:latest` | `mediary:local-official`（旧镜像自动打标 `mediary:prod-prev` 回滚） |
+| **代码同步** | **解耦 Git 依赖**，本地工作区 SSH 流式直推 (`tar.exe` -> `ssh`) | Git Commit + Push Tag 触发云端 CI/CD 构建 | SSH 流式同步（`Auto`：干净→`git archive HEAD`，脏→`tar` 直推） |
+| **发布耗时** | **约 30 ~ 50 秒**（静态资源热更约 **2 秒**） | **约 20 秒**（直接拉取已编译好的 Release 镜像） | **约 1 ~ 2 分钟**（复用 `npm ci` 层缓存，零 CI 等待） |
+| **安全保护** | **完全零影响**（3000 端口生产容器与业务全程保持运行） | 重建 3000 生产容器 | 自动保留原 `/app/data` 挂载 + SQLite 在线热备 + 健康失败自动回滚 |
+| **数据目录** | 独立隔离卷 `mediary-dev-data` | 线上实际挂载（bind 或命名卷） | 自动探测并继承线上真实 `/app/data` 挂载 |
+| **Worker 模式**| `MEDIA_TRACK_WORKER_MODE=inprocess` (单容器闭环) | 生产标准编排 (external 或 inprocess) | `MEDIA_TRACK_WORKER_MODE=inprocess` (单容器闭环) |
 
 ---
 

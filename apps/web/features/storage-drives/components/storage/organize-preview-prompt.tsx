@@ -19,8 +19,17 @@ export function OrganizePreviewPrompt({
 }: OrganizePreviewPromptProps) {
   if (!prompt) return null;
   const { copy, plan } = prompt;
-  const renames = plan.renames.slice(0, MAX_PREVIEW_ROWS);
+  const videoRenames = plan.renames.filter((r) => r.kind === "video");
+  const subtitleRenames = plan.renames.filter((r) => r.kind === "subtitle");
+  const renames = [
+    ...videoRenames.slice(0, 6),
+    ...subtitleRenames.slice(0, 6),
+  ];
   const extraRenames = Math.max(0, plan.renames.length - renames.length);
+  const renameBreakdown =
+    videoRenames.length > 0 && subtitleRenames.length > 0
+      ? `：视频 ${videoRenames.length} · 字幕 ${subtitleRenames.length}`
+      : "";
   const cleanups = plan.cleanups.slice(0, MAX_PREVIEW_ROWS);
   const extraCleanups = Math.max(0, plan.cleanups.length - cleanups.length);
   const archives = plan.archives.slice(0, MAX_PREVIEW_ROWS);
@@ -87,7 +96,7 @@ export function OrganizePreviewPrompt({
       {renames.length > 0 ? (
         <div style={{ fontSize: "0.78rem", lineHeight: 1.55 }}>
           <div style={{ fontWeight: 600, color: "#bfdbfe", marginBottom: "0.2rem" }}>
-            待规范重命名（{plan.renames.length}）
+            待规范重命名（{plan.renames.length}{renameBreakdown}）
           </div>
           {renames.map((item) => (
             <div key={item.fileId} style={{ wordBreak: "break-all", opacity: 0.92 }}>

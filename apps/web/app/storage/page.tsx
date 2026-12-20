@@ -90,6 +90,7 @@ async function StorageSurface({
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
             <Link
               href="/storage/strm"
+              prefetch={false}
               className="btn btn-secondary"
               style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem" }}
             >
@@ -101,6 +102,7 @@ async function StorageSurface({
             {access.isOwner ? (
               <Link
                 href="/storage/owner-ingest"
+                prefetch={false}
                 className="btn btn-secondary"
                 style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem" }}
               >

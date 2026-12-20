@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet("Dev", "Official")]
+    [ValidateSet("Dev", "Official", "LocalOfficial")]
     [string]$Mode = "Dev",
 
     [ValidateSet("Auto", "Direct", "GitArchive", "GitPull")]
@@ -8,6 +8,8 @@ param(
 
     [Alias("FrontendOnly")]
     [switch]$PublicOnly,
+
+    [switch]$Rollback,
 
     [string]$EnvFile = "env/.envdev",
     [switch]$SkipSmoke,
@@ -526,6 +528,91 @@ try {
         $prodCommit = (Invoke-RemoteSsh "docker exec $containerName cat /app/BUILD_COMMIT 2>/dev/null || true").Trim()
         Write-Success "Production image BUILD_COMMIT: $prodCommit"
         Write-Host "Official Web URL: $webBaseUrl" -ForegroundColor Green
+    }
+    # =========================================================================
+    # 策略分支 D: 本地快速正式部署管线 (Mode: LocalOfficial)
+    # 无需等待 GHCR/CI，直接用生产多阶段 Dockerfile 在远程 Linux 构建并平滑切换
+    # =========================================================================
+    if ($Mode -eq "LocalOfficial") {
+        $prevImage = "mediary:prod-prev"
+        $localProdImage = if ($envMap["LOCAL_PROD_IMAGE"]) { $envMap["LOCAL_PROD_IMAGE"] } else { "mediary:local-official" }
+        $localProdWorkdir = if ($envMap["LOCAL_PROD_WORKDIR"]) { $envMap["LOCAL_PROD_WORKDIR"] } else { "/opt/mediary-local-prod" }
+
+        Write-Step "1/5 [LocalOfficial] Inspecting live container ($containerName)..."
+        $mountFlag = "-v ${dataVolume}:/app/data"
+        $inspectRaw = Invoke-RemoteSsh "docker inspect --format '{{range .Mounts}}{{if eq .Destination \"/app/data\"}}{{.Type}}|{{.Name}}|{{.Source}}{{end}}{{end}}' $containerName 2>/dev/null || true"
+        $mountLine = ($inspectRaw -split "`n" | Where-Object { $_ -match "^(bind|volume)\|" } | Select-Object -Last 1).Trim()
+        if ($mountLine) {
+            $parts = $mountLine -split "\|"
+            if ($parts[0] -eq "bind" -and $parts[2]) { $mountFlag = "-v $($parts[2]):/app/data" }
+            elseif ($parts[0] -eq "volume" -and $parts[1]) { $mountFlag = "-v $($parts[1]):/app/data" }
+        }
+        Write-Success "Preserved data mount: $mountFlag"
+
+        $proxyFlags = ""
+        if ($httpProxy) { $proxyFlags += " -e HTTP_PROXY=$httpProxy" }
+        if ($httpsProxy) { $proxyFlags += " -e HTTPS_PROXY=$httpsProxy" }
+        if ($noProxy) { $proxyFlags += " -e NO_PROXY=$noProxy" }
+
+        if ($Rollback) {
+            Write-Step "Rolling back $containerName to $prevImage..."
+            $rbCmd = "docker rm -f $containerName 2>/dev/null || true; docker run -d --name $containerName --restart unless-stopped --dns 223.5.5.5 --dns 119.29.29.29 -p ${targetPort}:3000 $mountFlag -e TZ=Asia/Shanghai -e NODE_ENV=production -e PORT=3000 -e HOSTNAME=0.0.0.0 -e MEDIA_TRACK_SEARCH_PROVIDER=tmdb -e MEDIA_TRACK_WORKFLOW_ADAPTER=pansou -e MEDIA_TRACK_STORAGE_ADAPTER=115 -e MEDIA_TRACK_AGENT_ADAPTER=vercel-ai -e MEDIA_TRACK_WORKER_MODE=inprocess -e MEDIA_TRACK_SQLITE_PATH=/app/data/mediary.db -e MEDIA_TRACK_DATA_DIR=/app/data -e MEDIA_TRACK_DEMO_SEED=0 -e PANSOU_BASE_URL=$pansouBaseUrl -e APP_BASE_URL=$cleanWebBaseUrl $proxyFlags $prodMultiUserFlags $prevImage"
+            Invoke-RemoteSsh $rbCmd
+            Write-Success "Rollback container launched."
+            return
+        }
+
+        Write-Step "2/5 [LocalOfficial] Tagging rollback image ($prevImage) and running SQLite online backup..."
+        Invoke-RemoteSsh "CURR=`$(docker inspect --format '{{.Image}}' $containerName 2>/dev/null || true); if [ -n \"`$CURR\" ]; then docker tag \"`$CURR\" $prevImage; fi"
+        Invoke-RemoteSsh "docker exec $containerName node -e `"const fs=require('fs'),p=require('path'),D=require('better-sqlite3'),f=process.env.MEDIA_TRACK_SQLITE_PATH||'/app/data/mediary.db';if(fs.existsSync(f)){const d=p.join(p.dirname(f),'backups');fs.mkdirSync(d,{recursive:true});const o=p.join(d,'mediary-pre-deploy-'+new Date().toISOString().replace(/[:.]/g,'-')+'.db');const db=new D(f,{readonly:true});db.backup(o).then(()=>{db.close();const fs2=fs.readdirSync(d).filter(x=>x.startsWith('mediary-pre-deploy-')).sort();while(fs2.length>5)fs.unlinkSync(p.join(d,fs2.shift()));console.log('BACKUP_OK:'+o);});}`" 2>/dev/null || true"
+
+        Write-Step "3/5 [LocalOfficial] Syncing local source to $localProdWorkdir..."
+        $tempTar = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "mediary-local-prod-$(Get-Date -Format 'yyyyMMddHHmmss').tar.gz")
+        try {
+            $dirty = (& git status --porcelain -- . ':!.commandcode' 2>$null)
+            $useArchive = ($SyncMethod -eq "GitArchive") -or (($SyncMethod -eq "Auto") -and (-not $dirty))
+            $gitSha = (& git rev-parse HEAD 2>$null)
+            if (-not $gitSha) { $gitSha = "local-$(Get-Date -Format 'yyyyMMddHHmmss')" }
+            if ($useArchive) {
+                & git archive --format=tar.gz -o $tempTar HEAD
+            } else {
+                $gitSha = "$($gitSha.Substring(0, [Math]::Min(8, $gitSha.Length)))-dirty-$(Get-Date -Format 'HHmmss')"
+                & tar.exe --exclude=.git --exclude=node_modules --exclude=.next --exclude=run --exclude=data --exclude=env --exclude=.commandcode -czf $tempTar .
+            }
+            $sshArgs = @("-i", $tempKeyPath, "-p", "$deployPort", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new")
+            & cmd /c "type `"$tempTar`" | ssh $($sshArgs -join ' ') ${deployUser}@${deployHost} `"rm -rf $localProdWorkdir && mkdir -p $localProdWorkdir && tar -xzf - -C $localProdWorkdir && find $localProdWorkdir/scripts -name '*.sh' -exec sed -i 's/\r`$//' {} + 2>/dev/null || true`""
+        } finally {
+            if (Test-Path $tempTar) { Remove-Item $tempTar -Force -ErrorAction SilentlyContinue }
+        }
+
+        Write-Step "4/5 [LocalOfficial] Building production Dockerfile (DOCKER_BUILDKIT=0)..."
+        $mirrorArg = if ($dockerMirror) { "--build-arg DOCKER_MIRROR=$dockerMirror" } else { "" }
+        $buildProxyArgs = ""
+        if ($httpProxy) { $buildProxyArgs += " --build-arg HTTP_PROXY=$httpProxy" }
+        if ($httpsProxy) { $buildProxyArgs += " --build-arg HTTPS_PROXY=$httpsProxy" }
+        if ($noProxy) { $buildProxyArgs += " --build-arg NO_PROXY=$noProxy" }
+        Invoke-RemoteSsh "DOCKER_BUILDKIT=0 docker build $mirrorArg $buildProxyArgs --build-arg NPM_REGISTRY=https://registry.npmmirror.com --build-arg BETTER_SQLITE3_BINARY_HOST_MIRROR=https://registry.npmmirror.com/-/binary/better-sqlite3 --build-arg GIT_SHA=$gitSha -f $localProdWorkdir/Dockerfile -t $localProdImage $localProdWorkdir"
+
+        Write-Step "5/5 [LocalOfficial] Launching production container and verifying /api/health..."
+        $prodRunCmd = "docker rm -f $containerName 2>/dev/null || true; docker run -d --name $containerName --restart unless-stopped --dns 223.5.5.5 --dns 119.29.29.29 -p ${targetPort}:3000 $mountFlag -e TZ=Asia/Shanghai -e NODE_ENV=production -e PORT=3000 -e HOSTNAME=0.0.0.0 -e MEDIA_TRACK_SEARCH_PROVIDER=tmdb -e MEDIA_TRACK_WORKFLOW_ADAPTER=pansou -e MEDIA_TRACK_STORAGE_ADAPTER=115 -e MEDIA_TRACK_AGENT_ADAPTER=vercel-ai -e MEDIA_TRACK_WORKER_MODE=inprocess -e MEDIA_TRACK_SQLITE_PATH=/app/data/mediary.db -e MEDIA_TRACK_DATA_DIR=/app/data -e MEDIA_TRACK_DEMO_SEED=0 -e PANSOU_BASE_URL=$pansouBaseUrl -e APP_BASE_URL=$cleanWebBaseUrl $proxyFlags $prodMultiUserFlags $localProdImage"
+        Invoke-RemoteSsh $prodRunCmd
+
+        $maxWaitSec = 90; $waited = 0; $isHealthy = $false
+        while ($waited -lt $maxWaitSec) {
+            Start-Sleep -Seconds 2; $waited += 2
+            $probe = (Invoke-RemoteSsh "docker exec $containerName node -e `"fetch('http://127.0.0.1:3000/api/health').then(r=>console.log('CODE='+r.status)).catch(()=>console.log('CODE=0'))`" 2>/dev/null || true" -ErrorAction SilentlyContinue)
+            if ($probe -match "CODE=200") { $isHealthy = $true; break }
+        }
+        if (-not $isHealthy) {
+            Write-Warn "Health probe failed after ${maxWaitSec}s! Rolling back to $prevImage..."
+            Invoke-RemoteSsh "docker logs --tail 30 $containerName || true"
+            Invoke-RemoteSsh "docker rm -f $containerName 2>/dev/null || true; docker run -d --name $containerName --restart unless-stopped --dns 223.5.5.5 --dns 119.29.29.29 -p ${targetPort}:3000 $mountFlag -e TZ=Asia/Shanghai -e NODE_ENV=production -e PORT=3000 -e HOSTNAME=0.0.0.0 -e MEDIA_TRACK_SEARCH_PROVIDER=tmdb -e MEDIA_TRACK_WORKFLOW_ADAPTER=pansou -e MEDIA_TRACK_STORAGE_ADAPTER=115 -e MEDIA_TRACK_AGENT_ADAPTER=vercel-ai -e MEDIA_TRACK_WORKER_MODE=inprocess -e MEDIA_TRACK_SQLITE_PATH=/app/data/mediary.db -e MEDIA_TRACK_DATA_DIR=/app/data -e MEDIA_TRACK_DEMO_SEED=0 -e PANSOU_BASE_URL=$pansouBaseUrl -e APP_BASE_URL=$cleanWebBaseUrl $proxyFlags $prodMultiUserFlags $prevImage"
+            throw "LocalOfficial deploy failed health check and rolled back to $prevImage"
+        }
+        $prodCommit = (Invoke-RemoteSsh "docker exec $containerName cat /app/BUILD_COMMIT 2>/dev/null | tail -n1").Trim()
+        Write-Success "LocalOfficial deployment healthy! BUILD_COMMIT: $prodCommit"
+        Write-Host "Production Web URL: $webBaseUrl" -ForegroundColor Green
+        return
     }
 }
 finally {

@@ -221,7 +221,9 @@ async function HomeSurface({
               activeGenre={genre}
               activeYear={year}
               activeSort={sort}
-              activeTrending={activeTrending}
+              {...(mediaType === "movie" || mediaType === "tv" || mediaType === "anime"
+                ? { activeTrending: mediaType }
+                : {})}
             />
             <Suspense key={`search-${query}-${mediaType}-${country}-${genre}-${year}-${sort}-${page}-${pageSize}`} fallback={<SearchResultsSkeleton />}>
               <SearchResults

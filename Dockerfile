@@ -40,6 +40,21 @@ COPY package.json package-lock.json ./
 COPY apps/web/package.json apps/web/
 COPY packages/workflow/package.json packages/workflow/
 RUN npm config set registry "$NPM_REGISTRY" && npm ci
+# better-sqlite3 is declared in optionalDependencies in packages/workflow so non-SQLite
+# tooling can install without a C++ toolchain. Under node:22-slim, if prebuild-install
+# transiently fails during `npm ci`, npm silently skips it and Turbopack later fails.
+ARG BETTER_SQLITE3_BINARY_HOST_MIRROR=""
+RUN test -f node_modules/better-sqlite3/build/Release/better_sqlite3.node \
+  || ( \
+    if [ -n "$BETTER_SQLITE3_BINARY_HOST_MIRROR" ]; then \
+      HTTP_PROXY="" HTTPS_PROXY="" http_proxy="" https_proxy="" \
+      npm_config_better_sqlite3_binary_host_mirror="$BETTER_SQLITE3_BINARY_HOST_MIRROR" \
+      npm_config_better_sqlite3_binary_host="$BETTER_SQLITE3_BINARY_HOST_MIRROR" \
+      npm install --no-save --no-audit --no-fund better-sqlite3@12.11.1; \
+    else \
+      npm install --no-save --no-audit --no-fund better-sqlite3@12.11.1; \
+    fi \
+  )
 # Per-commit build stamp (+ a cache-bust for the source COPY below).
 #
 # Why: self-host deploys silently kept serving OLD code after a `git pull` — #88–#98

@@ -289,7 +289,12 @@ function appendQueryParam(sp: URLSearchParams, key: string, value?: string, defa
   }
 }
 
-function resolveTrendingParam(q?: string, updateType?: string, currentTrending?: string): string | undefined {
+function resolveTrendingParam(
+  q?: string,
+  updateType?: string,
+  currentTrending?: string,
+  mergedType?: string,
+): string | undefined {
   if (q?.trim()) return undefined;
   if (updateType === "movie" || updateType === "tv" || updateType === "anime") {
     return updateType;
@@ -297,7 +302,11 @@ function resolveTrendingParam(q?: string, updateType?: string, currentTrending?:
   if (updateType === "all" || updateType === "documentary" || updateType === "variety") {
     return undefined;
   }
-  return currentTrending;
+  // Never emit a sticky `trending` param when the effective type is "all", documentary, or variety.
+  if (mergedType === "movie" || mergedType === "tv" || mergedType === "anime") {
+    return currentTrending;
+  }
+  return undefined;
 }
 
 export function buildFilterHref(
@@ -326,7 +335,7 @@ export function buildFilterHref(
   appendQueryParam(sp, "year", merged.year);
   appendQueryParam(sp, "sort", merged.sort, "popularity");
 
-  const trending = resolveTrendingParam(merged.q, updates.type, merged.trending);
+  const trending = resolveTrendingParam(merged.q, updates.type, merged.trending, merged.type);
   if (trending) {
     sp.set("trending", trending);
   }

@@ -23,6 +23,7 @@ export interface DoubanRating {
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const NEGATIVE_TTL_MS = 3 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 2500;
+const BATCH_DEADLINE_MS = 3000;
 const RATING_CONCURRENCY = 6;
 const inFlightRatings = new Map<string, Promise<DoubanRating | null>>();
 const NEGATIVE_CACHE_ENTRY = { kind: "negative" } as const;
@@ -175,8 +176,17 @@ export async function getDoubanRatings(
   if (items.length === 0) return result;
 
   let nextIndex = 0;
+  let deadlineReached = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadlinePromise = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      deadlineReached = true;
+      resolve();
+    }, BATCH_DEADLINE_MS);
+  });
+
   const workers = Array.from({ length: Math.min(RATING_CONCURRENCY, items.length) }, async () => {
-    while (nextIndex < items.length) {
+    while (!deadlineReached && nextIndex < items.length) {
       const item = items[nextIndex++]!;
       const mapKey = `${item.title}_${item.year ?? ""}`;
       const rating = await getDoubanRating(item.title, item.year);
@@ -185,7 +195,11 @@ export async function getDoubanRatings(
       }
     }
   });
-  await Promise.allSettled(workers);
+  try {
+    await Promise.race([Promise.allSettled(workers), deadlinePromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 
   return result;
 }

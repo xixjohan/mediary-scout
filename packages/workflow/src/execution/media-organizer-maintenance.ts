@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from "@media-track/shared";
 import type { StorageExecutor } from "../domain/ports.js";
 import type { PackageTreeFile } from "../domain/domain.js";
 import {
@@ -84,6 +85,10 @@ export interface CleanupExtraDirectoriesResult {
 }
 
 const SEASON_DIR_PATTERN = /^Season\s+(\d+)$/i;
+const PREVIEW_EXTRA_DIR_CONCURRENCY = 4;
+const PREVIEW_SEASON_DIR_CONCURRENCY = 2;
+const PREVIEW_EXTRA_DIR_MAX_DEPTH = 2;
+const MAX_PREVIEW_EXTRA_DIRS = 40;
 
 function isSafeToRemoveDirectory(tree: PackageTreeFile[]): "empty" | "junk" | null {
   if (tree.length === 0) return "empty";
@@ -262,50 +267,73 @@ export async function planTvDirectoryMaintenance(input: {
   const stagingWithVideos: Array<{ directoryId: string; name: string }> = [];
   const conflicts: string[] = [];
 
+  const seasonDirs: Array<{ id: string; name: string; seasonNumber: number }> = [];
+  const extraDirs: Array<{ id: string; name: string; isStaging: boolean }> = [];
   for (const dir of childDirs) {
     const trimmed = dir.name.trim();
-    const isStaging = trimmed.toLowerCase().startsWith("staging-");
     const seasonMatch = SEASON_DIR_PATTERN.exec(trimmed);
-
     if (seasonMatch?.[1]) {
-      const seasonNumber = Number(seasonMatch[1]);
-      const tree = await input.storage.listTree({ directoryId: dir.id }).catch(() => []);
-      const seasonPlan = collectSeasonRenameItems({
-        directoryId: dir.id,
-        directoryName: trimmed,
-        seasonNumber,
-        title: input.title,
-        tree,
-      });
-      renames.push(...seasonPlan.renames);
-      archives.push(...seasonPlan.archives);
-      conflicts.push(...seasonPlan.conflicts);
-      continue;
-    }
-
-    const tree = await input.storage.listTree({ directoryId: dir.id }).catch(() => null);
-    if (!tree) continue;
-    const safeKind = isSafeToRemoveDirectory(tree);
-    if (safeKind) {
-      cleanups.push({
-        directoryId: dir.id,
+      seasonDirs.push({ id: dir.id, name: trimmed, seasonNumber: Number(seasonMatch[1]) });
+    } else if (extraDirs.length < MAX_PREVIEW_EXTRA_DIRS) {
+      extraDirs.push({
+        id: dir.id,
         name: dir.name,
-        reason: isStaging ? "staging_empty_or_junk" : safeKind === "empty" ? "empty_wrapper" : "junk_wrapper",
+        isStaging: trimmed.toLowerCase().startsWith("staging-"),
       });
-    } else if (isStaging && tree.some((file) => isVideoFile(file.path))) {
-      stagingWithVideos.push({ directoryId: dir.id, name: dir.name });
     }
   }
 
-  const categoryMismatch = await detectCategoryMismatch({
-    storage: input.storage,
-    type: input.type,
-    title: input.title,
-    year: input.year,
-    tmdbId: input.tmdbId,
-    expectedParentId: input.expectedCategoryParentId,
-    siblingParentId: input.siblingCategoryParentId,
-  });
+  const [seasonResults, extraResults, categoryMismatch] = await Promise.all([
+    mapWithConcurrency(seasonDirs, PREVIEW_SEASON_DIR_CONCURRENCY, async (dir) => {
+      const tree = await input.storage.listTree({ directoryId: dir.id }).catch(() => []);
+      return collectSeasonRenameItems({
+        directoryId: dir.id,
+        directoryName: dir.name,
+        seasonNumber: dir.seasonNumber,
+        title: input.title,
+        tree,
+      });
+    }),
+    mapWithConcurrency(extraDirs, PREVIEW_EXTRA_DIR_CONCURRENCY, async (dir) => {
+      const tree = await input.storage
+        .listTree({ directoryId: dir.id, maxDepth: PREVIEW_EXTRA_DIR_MAX_DEPTH })
+        .catch(() => null);
+      if (!tree) return null;
+      const safeKind = isSafeToRemoveDirectory(tree);
+      if (safeKind) {
+        const reason: DirectoryCleanupPlanItem["reason"] = dir.isStaging
+          ? "staging_empty_or_junk"
+          : safeKind === "empty"
+            ? "empty_wrapper"
+            : "junk_wrapper";
+        return { kind: "cleanup" as const, item: { directoryId: dir.id, name: dir.name, reason } };
+      }
+      if (dir.isStaging && tree.some((file) => isVideoFile(file.path))) {
+        return { kind: "staging_video" as const, item: { directoryId: dir.id, name: dir.name } };
+      }
+      return null;
+    }),
+    detectCategoryMismatch({
+      storage: input.storage,
+      type: input.type,
+      title: input.title,
+      year: input.year,
+      tmdbId: input.tmdbId,
+      expectedParentId: input.expectedCategoryParentId,
+      siblingParentId: input.siblingCategoryParentId,
+    }),
+  ]);
+
+  for (const seasonPlan of seasonResults) {
+    renames.push(...seasonPlan.renames);
+    archives.push(...seasonPlan.archives);
+    conflicts.push(...seasonPlan.conflicts);
+  }
+  for (const entry of extraResults) {
+    if (!entry) continue;
+    if (entry.kind === "cleanup") cleanups.push(entry.item);
+    else stagingWithVideos.push(entry.item);
+  }
 
   const hasActions =
     renames.length > 0 || cleanups.length > 0 || archives.length > 0 || stagingWithVideos.length > 0;
@@ -325,20 +353,25 @@ async function collectEmptyWrapperCleanups(
   storage: Pick<StorageExecutor, "listTree">,
   childDirs: Array<{ id: string; name: string }>,
 ): Promise<DirectoryCleanupPlanItem[]> {
-  const cleanups: DirectoryCleanupPlanItem[] = [];
-  for (const dir of childDirs) {
-    const subTree = await storage.listTree({ directoryId: dir.id }).catch(() => null);
-    if (!subTree) continue;
-    const safeKind = isSafeToRemoveDirectory(subTree);
-    if (!safeKind) continue;
-    const reason = dir.name.toLowerCase().startsWith("staging-")
-      ? "staging_empty_or_junk"
-      : safeKind === "empty"
-        ? "empty_wrapper"
-        : "junk_wrapper";
-    cleanups.push({ directoryId: dir.id, name: dir.name, reason });
-  }
-  return cleanups;
+  const results = await mapWithConcurrency(
+    childDirs.slice(0, MAX_PREVIEW_EXTRA_DIRS),
+    PREVIEW_EXTRA_DIR_CONCURRENCY,
+    async (dir): Promise<DirectoryCleanupPlanItem | null> => {
+      const subTree = await storage
+        .listTree({ directoryId: dir.id, maxDepth: PREVIEW_EXTRA_DIR_MAX_DEPTH })
+        .catch(() => null);
+      if (!subTree) return null;
+      const safeKind = isSafeToRemoveDirectory(subTree);
+      if (!safeKind) return null;
+      const reason = dir.name.toLowerCase().startsWith("staging-")
+        ? "staging_empty_or_junk"
+        : safeKind === "empty"
+          ? "empty_wrapper"
+          : "junk_wrapper";
+      return { directoryId: dir.id, name: dir.name, reason };
+    },
+  );
+  return results.filter((item): item is DirectoryCleanupPlanItem => item !== null);
 }
 
 function collectMovieCandidates(

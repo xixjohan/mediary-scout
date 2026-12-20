@@ -94,6 +94,8 @@ describe("media-organizer-maintenance", () => {
     expect(plan.stagingWithVideos.map((d) => d.name)).toEqual(["staging-has-video"]);
     expect(plan.categoryMismatch?.currentCategory).toBe("TV");
     expect(plan.categoryMismatch?.expectedCategory).toBe("Anime");
+    expect(mockStorage.listTree).toHaveBeenCalledWith({ directoryId: "stg_empty", maxDepth: 2 });
+    expect(mockStorage.listTree).toHaveBeenCalledWith({ directoryId: "stg_video", maxDepth: 2 });
   });
 
   it("plans movie rename stripping piracy watermark tag", async () => {

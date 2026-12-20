@@ -307,4 +307,14 @@ describe("扩充题材与年代策略 (Expanded Genres & Years)", () => {
     expect(url).toContain("country=cn");
     expect(url).toContain("genre=wuxia");
   });
+
+  it("类型为全部/纪录片/综艺时，点击地区或题材不得泄漏粘性 trending=movie", () => {
+    expect(buildFilterHref("/", { type: "all", trending: "movie" }, { country: "cn" })).toBe("/?country=cn");
+    expect(buildFilterHref("/", { type: "documentary", trending: "movie" }, { genre: "history" })).toBe(
+      "/?type=documentary&genre=history",
+    );
+    expect(buildFilterHref("/", { type: "tv", trending: "tv" }, { country: "cn" })).toBe(
+      "/?type=tv&country=cn&trending=tv",
+    );
+  });
 });
