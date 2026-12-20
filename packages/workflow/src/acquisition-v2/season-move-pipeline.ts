@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from "@media-track/shared";
 import { canonicalEpisodeFileName, cleanMediaTitle, episodeCodeFromFileName } from "../domain/episode-code.js";
 import type { SimTreeFile, StorageV2 } from "./storage-115-simulator.js";
 import type { PolicyRejectReason, PolicyResource } from "../execution/subscription-policy.js";
@@ -181,27 +182,37 @@ export async function standardizeMovedSeasonFiles(params: {
   const result: StandardizeMovedFilesResult = { renamed: [], errors: [] };
   if (!showTitle || showTitle === "Show") return result;
 
+  const renamePlans: Array<{ fileId: string; from: string; to: string }> = [];
   for (const fileId of movedFileIds) {
     const file = stagingTree.find((f) => f.id === fileId);
     if (!file) continue;
     const origName = file.path.split("/").pop() ?? "";
     const standardName = resolveStandardizedFileName(file, origName, showTitle, season ?? 1);
     if (standardName && standardName !== origName) {
-      try {
-        await storage.renameFile({
-          directoryId: targetDir,
-          fileId,
-          newName: standardName,
-        });
-        result.renamed.push({ fileId, from: origName, to: standardName });
-      } catch (error) {
-        result.errors.push({
-          fileId,
-          from: origName,
-          to: standardName,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
+      renamePlans.push({ fileId, from: origName, to: standardName });
+    }
+  }
+  const outcomes = await mapWithConcurrency(renamePlans, 3, async (plan) => {
+    try {
+      await storage.renameFile({
+        directoryId: targetDir,
+        fileId: plan.fileId,
+        newName: plan.to,
+      });
+      return { ok: true as const, plan };
+    } catch (error) {
+      return {
+        ok: false as const,
+        plan,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
+  for (const outcome of outcomes) {
+    if (outcome.ok) {
+      result.renamed.push(outcome.plan);
+    } else {
+      result.errors.push({ ...outcome.plan, error: outcome.error });
     }
   }
   return result;

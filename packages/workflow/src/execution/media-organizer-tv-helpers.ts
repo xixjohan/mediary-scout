@@ -92,6 +92,47 @@ export async function loadSeasonSiblingNames(
   return names;
 }
 
+async function moveSidecarsWithFallback<T extends { id: string; name: string; suffix: string }>(params: {
+  storage: StorageExecutor;
+  sidecars: T[];
+  seasonDirId: string;
+  targetVideoStem: string;
+  renameErrors: RenameFailure[];
+  log?: ((line: string) => void) | undefined;
+}): Promise<T[]> {
+  const { storage, sidecars, seasonDirId, targetVideoStem, renameErrors, log } = params;
+  if (sidecars.length > 1) {
+    try {
+      await storage.moveFiles({
+        fileIds: sidecars.map((sub) => sub.id),
+        targetDirectoryId: seasonDirId,
+      });
+      return [...sidecars];
+    } catch (batchErr) {
+      log?.(`[MediaOrganizer] 批量移动字幕失败，回退逐个移动: ${String(batchErr)}`);
+    }
+  }
+  const moved: T[] = [];
+  for (const sub of sidecars) {
+    try {
+      await storage.moveFiles({
+        fileIds: [sub.id],
+        targetDirectoryId: seasonDirId,
+      });
+      moved.push(sub);
+    } catch (err) {
+      log?.(`[MediaOrganizer] 移动字幕失败: ${sub.name}: ${String(err)}`);
+      renameErrors.push({
+        fileId: sub.id,
+        from: sub.name,
+        to: `${targetVideoStem}${sub.suffix}`,
+        error: String(err),
+      });
+    }
+  }
+  return moved;
+}
+
 async function placeSidecarSubtitles(input: {
   storage: StorageExecutor;
   stagingTree: PackageTreeFile[];
@@ -107,23 +148,16 @@ async function placeSidecarSubtitles(input: {
   if (sidecars.length === 0) return;
 
   const { stem: targetVideoStem } = stripLastExtension(input.actualVideoName);
-  for (const sub of sidecars) {
-    try {
-      await input.storage.moveFiles({
-        fileIds: [sub.id],
-        targetDirectoryId: input.seasonDirId,
-      });
-    } catch (err) {
-      input.log?.(`[MediaOrganizer] 移动字幕失败: ${sub.name}: ${String(err)}`);
-      input.renameErrors.push({
-        fileId: sub.id,
-        from: sub.name,
-        to: `${targetVideoStem}${sub.suffix}`,
-        error: String(err),
-      });
-      continue;
-    }
+  const movedSidecars = await moveSidecarsWithFallback({
+    storage: input.storage,
+    sidecars,
+    seasonDirId: input.seasonDirId,
+    targetVideoStem,
+    renameErrors: input.renameErrors,
+    log: input.log,
+  });
 
+  for (const sub of movedSidecars) {
     const targetSubName = `${targetVideoStem}${normalizeSubtitleSuffix(sub.suffix)}`;
     if (!targetSubName || targetSubName === sub.name) {
       input.siblingNames.add(sub.name);

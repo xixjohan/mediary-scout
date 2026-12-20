@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from "@media-track/shared";
 import type { StorageExecutor } from "./ports.js";
 import { sanitizeFileSegment } from "./movie-file-name.js";
 
@@ -86,28 +87,33 @@ export async function findMediaLibraryDirectoryAcrossCategories(input: {
     new Set([input.parentId, ...(input.alternateParentIds ?? [])].filter((id) => Boolean(id))),
   );
   const { fallbackCandidates } = buildLibraryFolderCandidates(input);
-  const allMatches: Array<{ directoryId: string; folderName: string; parentId: string }> = [];
-
-  for (const parentId of uniqueParents) {
-    let children: Array<{ id: string; name: string }>;
-    try {
-      children = await input.executor.listChildDirectories(parentId);
-    } catch {
-      continue;
-    }
-    const tmdbHit = children.find((child) => tmdbIdFromMediaLibraryFolderName(child.name) === input.tmdbId);
-    if (tmdbHit) {
-      allMatches.push({ directoryId: tmdbHit.id, folderName: tmdbHit.name, parentId });
-      continue;
-    }
-    for (const candidate of fallbackCandidates) {
-      const legacyHit = children.find((child) => child.name === candidate);
-      if (legacyHit) {
-        allMatches.push({ directoryId: legacyHit.id, folderName: legacyHit.name, parentId });
-        break;
+  const matchesByParent = await mapWithConcurrency(
+    uniqueParents,
+    Math.min(3, Math.max(1, uniqueParents.length)),
+    async (parentId) => {
+      let children: Array<{ id: string; name: string }>;
+      try {
+        children = await input.executor.listChildDirectories(parentId);
+      } catch (error) {
+        console.warn(`[media-library-folder] listChildDirectories failed for parent ${parentId}`, error);
+        return null;
       }
-    }
-  }
+      const tmdbHit = children.find((child) => tmdbIdFromMediaLibraryFolderName(child.name) === input.tmdbId);
+      if (tmdbHit) {
+        return { directoryId: tmdbHit.id, folderName: tmdbHit.name, parentId };
+      }
+      for (const candidate of fallbackCandidates) {
+        const legacyHit = children.find((child) => child.name === candidate);
+        if (legacyHit) {
+          return { directoryId: legacyHit.id, folderName: legacyHit.name, parentId };
+        }
+      }
+      return null;
+    },
+  );
+  const allMatches = matchesByParent.filter(
+    (m): m is { directoryId: string; folderName: string; parentId: string } => m !== null,
+  );
 
   if (allMatches.length === 0) return null;
   const primaryHit = allMatches.find((m) => m.parentId === input.parentId) ?? allMatches[0]!;

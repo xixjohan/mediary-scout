@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from "@media-track/shared";
 import { ensureMediaLibraryDirectory } from "../domain/media-library-folder.js";
 import type { AuditEvent } from "../domain.js";
 import type { DrivePace } from "../storage/drive-pacer.js";
@@ -56,11 +57,19 @@ export async function ensureSeasonAcquisitionDirectories(
   });
   // Each requested season's Season NN directory under the show dir.
   const seasonDirectoryIds: Record<number, string> = {};
-  for (const season of request.seasons) {
-    seasonDirectoryIds[season] = await request.executor.createDirectory({
-      name: `Season ${String(season).padStart(2, "0")}`,
-      parentId: showDirectoryId,
-    });
+  const seasonEntries = await mapWithConcurrency(
+    request.seasons,
+    Math.min(2, Math.max(1, request.seasons.length)),
+    async (season) => {
+      const dirId = await request.executor.createDirectory({
+        name: `Season ${String(season).padStart(2, "0")}`,
+        parentId: showDirectoryId,
+      });
+      return [season, dirId] as const;
+    },
+  );
+  for (const [season, dirId] of seasonEntries) {
+    seasonDirectoryIds[season] = dirId;
   }
   // Staging UNDER the show dir (never inside a Season dir).
   // Deferred when createStaging === false so no_coverage/no-op runs leave zero empty dirs.
