@@ -92,9 +92,12 @@ export async function quickSubscribeAction(input: {
     return { ...base, status: "unsupported", message: "无效的作品 ID。" };
   }
 
-  const { resolvePageAccess } = await import("../../lib/page-permission-guard");
+  const { hasPermission, resolvePageAccess } = await import("../../lib/page-permission-guard");
   const access = await resolvePageAccess();
-  if (!access.permissions.has("media:subscribe")) {
+  if (!access.authenticated) {
+    return { ...base, status: "unsupported", message: "请先登录后再订阅。" };
+  }
+  if (!hasPermission(access, "media:subscribe")) {
     return { ...base, status: "unsupported", message: "当前账号无订阅权限。" };
   }
 

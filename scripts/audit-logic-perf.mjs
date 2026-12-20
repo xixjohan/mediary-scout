@@ -682,7 +682,31 @@ function checkTimeoutInversion(findings, rel, src, lines) {
 }
 
 // ---------------------------------------------------------------------------
-// 11. 热点大文件与类型/抑制逃生舱统计
+// 11. 裸 permissions.has("...") 漏判通配符 "*" / isOwner
+// ---------------------------------------------------------------------------
+function checkRawPermissionHas(findings, rel, src, lines) {
+  if (!rel.startsWith("apps/web/") && !rel.startsWith("packages/workflow/src/")) return;
+  const re = /\.permissions\.has\(\s*["'](?!\*["'])[^"']+["']\s*\)/g;
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    if (isInsideComment(src, m.index)) continue;
+    const lineNo = lineNumberAt(src, m.index);
+    const context = lines.slice(Math.max(0, lineNo - 6), Math.min(lines.length, lineNo + 3)).join("\n");
+    if (/\.has\(\s*["']\*["']\s*\)|\bisOwner\b|\bisMaster\b|\bhasPermission\b/.test(context)) continue;
+    pushFinding(
+      findings,
+      "raw-permission-check",
+      "high",
+      rel,
+      lineNo,
+      "直接调用 permissions.has(...) 未兼容通配符 '*' / isOwner，站长/管理员可能被误拒（应复用 hasPermission）",
+      snippetAt(lines, lineNo),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 12. 热点大文件与类型/抑制逃生舱统计
 // ---------------------------------------------------------------------------
 function computeHotspots(files) {
   const largeFiles = [];
@@ -846,6 +870,7 @@ async function main() {
     checkUseEffectFetch(findings, rel, src, lines);
     checkLinkPrefetch(findings, rel, src, lines);
     checkTimeoutInversion(findings, rel, src, lines);
+    checkRawPermissionHas(findings, rel, src, lines);
   }
 
   const hotspots = computeHotspots(files);
