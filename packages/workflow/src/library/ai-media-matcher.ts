@@ -5,7 +5,7 @@
  * 并结合规则责任链与 TMDB 权威库进行双重校准与批量对齐。
  */
 
-import { generateText } from "ai";
+import { generateText, Output } from "ai";
 import type { LanguageModel } from "ai";
 import { z } from "zod";
 import { mapWithConcurrency } from "@media-track/shared";
@@ -117,20 +117,38 @@ JSON 数组每个元素格式：
   "suggestedQuery": "最适合在 TMDB 检索的核心关键词 (如 某科学的超电磁炮)"
 }`;
 
+const ParsedAiBatchSchema = z.object({
+  items: z.array(ParsedAiResultSchema),
+});
+
 async function parseBatchWithAi(
   model: LanguageModel,
   slice: AiMatchTargetItem[],
   signal?: AbortSignal,
 ): Promise<Map<string, ParsedAiResult>> {
   const aiParsedMap = new Map<string, ParsedAiResult>();
+  const promptItems = slice.map((item) => ({
+    id: item.id,
+    rawTitle: item.rawTitle,
+    sampleFiles: item.sampleFiles?.slice(0, 3) || [],
+    mediaType: item.mediaType || "movie",
+  }));
   try {
-    const promptItems = slice.map((item) => ({
-      id: item.id,
-      rawTitle: item.rawTitle,
-      sampleFiles: item.sampleFiles?.slice(0, 3) || [],
-      mediaType: item.mediaType || "movie",
-    }));
-
+    const result = await generateText({
+      model,
+      output: Output.object({ schema: ParsedAiBatchSchema }),
+      system: AI_PARSER_SYSTEM_PROMPT,
+      prompt: JSON.stringify(promptItems),
+      ...(signal ? { abortSignal: signal } : {}),
+    });
+    for (const entry of result.output.items) {
+      aiParsedMap.set(entry.id, entry);
+    }
+    return aiParsedMap;
+  } catch {
+    // Compatible proxy without JSON schema mode → fall back to raw text extraction
+  }
+  try {
     const { text } = await generateText({
       model,
       system: AI_PARSER_SYSTEM_PROMPT,
