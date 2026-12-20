@@ -44,7 +44,9 @@ export interface StagingJanitorDrive {
   provider: string;
   tvCid: string | null;
   animeCid: string | null;
-  executor: Partial<Pick<StorageExecutor, "listChildDirectories" | "listTree" | "listSubdirectories" | "removeDirectory">>;
+  executor: Partial<
+    Pick<StorageExecutor, "listChildDirectories" | "listTree" | "listSubdirectories" | "removeDirectory" | "removeDirectories">
+  >;
 }
 
 /** Calls are spaced and 123's rate limit is waited out by drivePacer. When it gives
@@ -92,7 +94,7 @@ function subdirectorySitsAtDepthLimit(path: string): boolean {
 }
 
 type CapableExecutor = Pick<StorageExecutor, "listChildDirectories" | "listTree" | "removeDirectory"> &
-  Partial<Pick<StorageExecutor, "listSubdirectories">>;
+  Partial<Pick<StorageExecutor, "listSubdirectories" | "removeDirectories">>;
 
 function canSweep(executor: StagingJanitorDrive["executor"]): executor is CapableExecutor {
   return (
@@ -216,6 +218,7 @@ async function sweepDrive(
     }
     try {
       const children = await pace(() => executor.listChildDirectories(show.id));
+      const pendingEmptyRemovalIds: string[] = [];
       for (const child of children) {
         const runId = stagingRunId(child.name);
         if (!runId) continue;
@@ -246,9 +249,13 @@ async function sweepDrive(
           return isSafeStagingRemnant(name, file.sizeBytes);
         });
         if (tree.length === 0 || allJunk || !hasVideos) {
-          const result = await pace(() => executor.removeDirectory(child.id));
-          if (result.removed) removed += 1;
-          else notRemoved += 1;
+          if (typeof executor.removeDirectories === "function") {
+            pendingEmptyRemovalIds.push(child.id);
+          } else {
+            const result = await pace(() => executor.removeDirectory(child.id));
+            if (result.removed) removed += 1;
+            else notRemoved += 1;
+          }
           continue;
         }
         const seasons = seasonsForShow(show, children, states, show.type);
@@ -319,6 +326,11 @@ async function sweepDrive(
         if (reservation.status !== "reserved") continue;
         queued += 1;
         busyTitles.add(lock.title.id);
+      }
+      if (pendingEmptyRemovalIds.length > 0 && typeof executor.removeDirectories === "function") {
+        const batch = await pace(() => executor.removeDirectories!(pendingEmptyRemovalIds));
+        removed += batch.removed.length;
+        notRemoved += batch.failed.length;
       }
     } catch (error) {
       // A show that throws on the sweep we resumed onto has failed twice in a

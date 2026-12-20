@@ -101,11 +101,15 @@ function collectEpisodeKeywords(title: MediaTitle, options: SearchKeywordOptions
 
 function collectDefaultLadderKeywords(title: MediaTitle, push: PushKeyword): void {
   const clean = sanitizeSearchPunctuation(title.title);
-  push(title.title, "title");
-  if (clean !== title.title) {
-    push(clean, "title");
+  const effectiveTitle = clean.length > 0 ? clean : title.title;
+  // 电影优先使用「标题 + 年份」消除同名翻拍/续集噪声；且标点清洗后不再重复占槽。
+  if (title.type === "movie" && title.year > 0) {
+    push(`${effectiveTitle} ${title.year}`, "title+year");
+    push(effectiveTitle, "title");
+  } else {
+    push(effectiveTitle, "title");
+    if (title.year > 0) push(`${effectiveTitle} ${title.year}`, "title+year");
   }
-  if (title.year > 0) push(`${clean} ${title.year}`, "title+year");
   push(title.originalTitle, "originalTitle");
   for (const alias of title.aliases) push(alias, "alias");
 }

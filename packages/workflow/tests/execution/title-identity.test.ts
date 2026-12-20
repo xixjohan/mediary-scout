@@ -126,6 +126,24 @@ describe("身份判定细节（matchIdentity 直测）", () => {
     expect(matchIdentityByNameSafe(numeric, "12 12 12 S01 1080p")).toBe(true);
   });
 
+  it("识别 {tmdbid-N} 写法并拦截续集后缀/编号串片", () => {
+    const tdk = titleIdentityFrom({
+      tmdbId: 155,
+      year: 2008,
+      title: "蝙蝠侠：黑暗骑士",
+      originalTitle: "The Dark Knight",
+      aliases: [],
+    });
+    expect(matchIdentityByNameSafe(tdk, "蝙蝠侠-黑暗骑士 (2008) {tmdbid-155}.mp4")).toBe(true);
+    expect(matchIdentityByNameSafe(tdk, "蝙蝠侠：黑暗骑士崛起.1080p.BD中英双字.mp4")).toBe(false);
+    expect(matchIdentityByNameSafe(tdk, "蝙蝠侠：黑暗骑士 (2008) {tmdbid-49026}.mp4")).toBe(false);
+
+    const dune1 = titleIdentityFrom({ title: "沙丘", originalTitle: "Dune", aliases: [] });
+    expect(matchIdentityByNameSafe(dune1, "沙丘2 2024 1080p")).toBe(false);
+    expect(matchIdentityByNameSafe(dune1, "沙丘3 1080p")).toBe(false);
+    expect(matchIdentityByNameSafe(dune1, "沙丘 1080p")).toBe(true);
+  });
+
   it("目标没有任何可比片名 ⇒ 闸门不否决一切", () => {
     const blank = titleIdentityFrom({ title: null, originalTitle: null, aliases: [] });
     expect(matchPolicy(policy(), { name: "任意资源 1080p" }, { identity: blank }).matched).toBe(true);

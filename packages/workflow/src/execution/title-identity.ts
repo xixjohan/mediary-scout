@@ -55,7 +55,9 @@ export interface CandidateIdentity {
   parsedTitle: string | null;
 }
 
-const TMDB_TAG = /\{tmdb-(\d+)\}/i;
+const TMDB_TAG = /\{tmdb(?:id)?-(\d+)\}/i;
+/** 续集后缀：防止「蝙蝠侠：黑暗骑士」误吞「蝙蝠侠：黑暗骑士崛起」等明确续作。 */
+const SEQUEL_SUFFIX_PATTERN = /^(?:崛起|归来|复仇|再起|前传|续集|剧场版|总集篇|特别篇|外传|最终章|终章|重置版|重制版)$/;
 /** 年份只在 19xx / 20xx 这种真实发行年里认，避免把 1080 之类的数字当年份。 */
 const YEAR_TOKEN = /(?:^|[\s._\-([（【])((?:19|20)\d{2})(?:$|[\s._\-)\]）】])/;
 
@@ -173,6 +175,21 @@ export function matchIdentity(identity: TitleIdentity, candidate: CandidateIdent
   return { matched: false, detail: "title_mismatch" };
 }
 
+function hasSequelOrSubtitleConflict(candidate: CandidateIdentity, targetLabel: string): boolean {
+  if (/^[0-9]+$/.test(targetLabel)) return false;
+  const candidateBase = candidate.leadingLabel.length > 0 ? candidate.leadingLabel : candidate.label;
+  if (!candidateBase.startsWith(targetLabel) || candidateBase === targetLabel) {
+    return false;
+  }
+  const remainder = candidateBase.slice(targetLabel.length);
+  // 例：「沙丘」不能匹配「沙丘2/沙丘3」，「沙丘2」不能匹配「沙丘20」(非年份)。
+  if (/^[1-9](?:$|[^0-9])/.test(remainder)) {
+    return true;
+  }
+  // 例：「蝙蝠侠黑暗骑士」不能匹配「蝙蝠侠黑暗骑士崛起」。
+  return SEQUEL_SUFFIX_PATTERN.test(remainder);
+}
+
 /**
  * 单个目标标签 vs 候选的四条命中路径。
  *
@@ -180,6 +197,9 @@ export function matchIdentity(identity: TitleIdentity, candidate: CandidateIdent
  * 而不是在同一个函数里数六层嵌套。
  */
 function labelMatches(candidate: CandidateIdentity, label: string): boolean {
+  if (hasSequelOrSubtitleConflict(candidate, label)) {
+    return false;
+  }
   // 发布名开头就是片名：纯数字目标靠这一条（`12 12 12` → `121212`）。
   if (candidate.leadingLabel.length > 0 && (candidate.leadingLabel === label || candidate.leadingLabel.startsWith(label))) {
     return true;

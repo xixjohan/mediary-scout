@@ -50,6 +50,20 @@ describe("buildTitleSearchKeywords — 阶梯顺序", () => {
     const ladder = buildTitleSearchKeywords(title({ originalTitle: "孤独摇滚" }));
     expect(ladder.map((e) => e.origin)).toEqual(["title", "title+year"]);
   });
+
+  it("电影优先 title+year，且带标点标题清洗后不重复占槽", () => {
+    const movie = title({
+      type: "movie",
+      title: "蝙蝠侠：黑暗骑士",
+      originalTitle: "The Dark Knight",
+      year: 2008,
+      aliases: ["TDK"],
+    });
+    const ladder = buildTitleSearchKeywords(movie);
+    expect(ladder.map((e) => e.origin)).toEqual(["title+year", "title", "originalTitle", "alias"]);
+    expect(ladder[0]?.keyword).toBe("蝙蝠侠 黑暗骑士 2008");
+    expect(ladder[1]?.keyword).toBe("蝙蝠侠 黑暗骑士");
+  });
 });
 
 describe("buildTitleSearchKeywords — 去重与上限", () => {
