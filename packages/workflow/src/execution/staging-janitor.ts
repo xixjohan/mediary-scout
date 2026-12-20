@@ -46,6 +46,8 @@ export interface StagingJanitorDrive {
   animeCid: string | null;
   /** Optional quarantined `.staging/` root CID; swept directly when present. */
   stagingRootCid?: string | null;
+  /** Optional library root CID (e.g. `Mediary Scout`); resolves `.staging` child lazily when `stagingRootCid` is absent. */
+  libraryRootCid?: string | null;
   executor: Partial<
     Pick<StorageExecutor, "listChildDirectories" | "listTree" | "listSubdirectories" | "removeDirectory" | "removeDirectories">
   >;
@@ -192,8 +194,13 @@ async function sweepDrive(
   let removedUntracked = 0;
   let skippedUnmatched = 0;
 
-  if (drive.stagingRootCid) {
-    const quarantined = await pace(() => executor.listChildDirectories(drive.stagingRootCid!));
+  let effectiveStagingRootCid = drive.stagingRootCid ?? null;
+  if (!effectiveStagingRootCid && drive.libraryRootCid) {
+    const rootChildren = await pace(() => executor.listChildDirectories(drive.libraryRootCid!));
+    effectiveStagingRootCid = rootChildren.find((d) => d.name === ".staging")?.id ?? null;
+  }
+  if (effectiveStagingRootCid) {
+    const quarantined = await pace(() => executor.listChildDirectories(effectiveStagingRootCid));
     const safeEmptyIds: string[] = [];
     for (const child of quarantined) {
       const runId = stagingRunId(child.name);

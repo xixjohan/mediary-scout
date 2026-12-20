@@ -52,6 +52,7 @@ import {
   prepareTrackingTarget,
   createTmdbMetadataProvider,
   resolveEffectiveStrmBaseUrl,
+  ensureStagingRootDirectory,
 } from "@media-track/workflow";
 import {
   buildResourceProviderCacheKey,
@@ -218,6 +219,24 @@ export function buildAccountContextResolver(): ResolveAccountWorkerContext {
       getWorkerResourceProvider(scoped, driveProvider, accountId),
       resolveEffectiveStrmBaseUrl(getWorkflowRepository()),
     ]);
+    let stagingRootParentId: string | undefined;
+    if (parents.root && process.env.MEDIA_TRACK_STORAGE_ADAPTER !== "fake") {
+      const stagingCacheKey = `${connectedStorageId ?? accountId}:${parents.root}`;
+      const cachedStagingRoot = stagingRootCache.get(stagingCacheKey);
+      if (cachedStagingRoot) {
+        stagingRootParentId = cachedStagingRoot;
+      } else {
+        try {
+          stagingRootParentId = await ensureStagingRootDirectory(storage, parents.root);
+          stagingRootCache.set(stagingCacheKey, stagingRootParentId);
+        } catch (error) {
+          console.warn(
+            `[worker] failed to ensure .staging root under ${parents.root}:`,
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+      }
+    }
     return {
       storage,
       resourceProvider,
@@ -236,6 +255,7 @@ export function buildAccountContextResolver(): ResolveAccountWorkerContext {
       storageParentDirectoryId: parents.tv,
       animeStorageParentDirectoryId: parents.anime,
       moviesParentDirectoryId: parents.movies,
+      ...(stagingRootParentId ? { stagingRootParentId } : {}),
       baseUrl: effectiveBaseUrl,
       mediaServerCoordinator: getMediaServerCoordinator(),
     };
@@ -243,6 +263,11 @@ export function buildAccountContextResolver(): ResolveAccountWorkerContext {
 }
 
 
+
+const stagingRootCache = new BoundedTtlMap<string, string>({
+  maxEntries: 64,
+  ttlMs: 30 * 60 * 1000,
+});
 
 /** Claim and run the next queued run. The in-process worker passes `claim` (its drive
  *  filter and claim callback) so several runs can go at once, never two on one drive;
@@ -666,6 +691,7 @@ async function stagingJanitorDrives(): Promise<StagingJanitorDrive[]> {
           provider: storage.provider,
           tvCid: storage.tvCid,
           animeCid: storage.animeCid,
+          libraryRootCid: storage.rootCid,
           executor: await getWorkerStorageExecutor(account.id, storage.id),
         });
       } catch (error) {
@@ -900,6 +926,7 @@ async function getWorkerStorageParents(
   connectedStorageId?: string | null,
   preloadedCreds?: AccountStorageCredentials | null,
 ): Promise<{
+  root: string;
   tv: string;
   anime: string;
   movies: string;
@@ -911,6 +938,7 @@ async function getWorkerStorageParents(
         : await getAccountStorageCredentials(accountId, connectedStorageId)
       : null;
   return {
+    root: creds?.rootCid ?? "",
     tv: creds?.tvCid || storageParentDirectoryId(),
     anime: creds?.animeCid || creds?.tvCid || animeParentDirectoryId(),
     movies: creds?.moviesCid || moviesParentDirectoryId(),

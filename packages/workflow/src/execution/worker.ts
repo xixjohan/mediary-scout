@@ -27,7 +27,7 @@ import {
   patrolSkipKey,
   type StoredSubscriptionPolicy,
 } from "./patrol-scope.js";
-import { shouldSkipPatrolSearch } from "./subscription-lifecycle-machine.js";
+import { shouldSkipPatrolSearch, groupSubscriptionsForPatrol } from "./subscription-lifecycle-machine.js";
 import {
   evaluatePatrolScope,
   memoizeAccountContextResolver,
@@ -382,6 +382,16 @@ export async function runScheduledType3Monitoring(input: {
   patrolStates = patrolStates.filter(
     (state) => !skippedKeys.has(patrolSkipKey({ accountId: state.accountId, titleKey: state.title.id })),
   );
+  // 按 (tmdbId, mediaKind) 聚合相邻执行，最大化跨账号/跨季共享候选池与 FTS5 缓存命中。
+  patrolStates = groupSubscriptionsForPatrol(
+    patrolStates.map((state) => ({
+      state,
+      accountId: state.accountId,
+      storageId: state.connectedStorageId ?? "",
+      tmdbId: state.title.tmdbId,
+      type: state.title.type,
+    })),
+  ).flatMap((group) => group.subscriptions.map((entry) => entry.state));
 
   // 在单次巡检内按 (accountId, connectedStorageId) 记忆化 resolveAccountContext。
   const memoizedResolveAccountContext = memoizeAccountContextResolver(input.resolveAccountContext);
@@ -437,6 +447,7 @@ function type3RunnerOptions(deps: ResolvedWorkerDependencies) {
     ...(deps.jevJudge === undefined ? {} : { jevJudge: deps.jevJudge }),
     ...(deps.agentMemory === undefined ? {} : { agentMemory: deps.agentMemory }),
     ...(deps.titleResearch === undefined ? {} : { titleResearch: deps.titleResearch }),
+    ...(deps.stagingRootParentId === undefined ? {} : { stagingRootParentId: deps.stagingRootParentId }),
   };
 }
 

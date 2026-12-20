@@ -60,6 +60,7 @@ export interface BaseWorkerDeps {
   storageParentDirectoryId?: string;
   animeStorageParentDirectoryId?: string;
   moviesParentDirectoryId?: string;
+  stagingRootParentId?: string;
   baseUrl?: string;
   mediaServerCoordinator?: MediaServerCoordinator;
 }
@@ -72,6 +73,7 @@ function mergeDirectoryDeps(ctx: AccountWorkerContext, base: BaseWorkerDeps) {
       ctx.animeStorageParentDirectoryId ?? base.animeStorageParentDirectoryId,
     moviesParentDirectoryId:
       ctx.moviesParentDirectoryId ?? base.moviesParentDirectoryId,
+    stagingRootParentId: ctx.stagingRootParentId ?? base.stagingRootParentId,
     baseUrl: ctx.baseUrl ?? base.baseUrl,
     mediaServerCoordinator: ctx.mediaServerCoordinator ?? base.mediaServerCoordinator,
   };
@@ -102,6 +104,7 @@ export async function resolveWorkerDeps(
   storageParentDirectoryId: string | undefined;
   animeStorageParentDirectoryId: string | undefined;
   moviesParentDirectoryId: string | undefined;
+  stagingRootParentId: string | undefined;
   baseUrl: string | undefined;
   mediaServerCoordinator: MediaServerCoordinator | undefined;
 }> {
