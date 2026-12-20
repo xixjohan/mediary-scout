@@ -39,6 +39,8 @@ export interface RunTvAcquisitionV2Request {
   categoryParentId: string;
   /** Sibling category parent(s) checked before creating a new folder (prevents TV/Anime twins). */
   alternateCategoryParentIds?: string[];
+  /** Optional quarantined staging root (`.staging/`), keeping temp dirs out of `Show/`. */
+  stagingRootParentId?: string;
   resourceProvider: ResourceProvider;
   storage: StorageExecutor;
   model: LanguageModel;
@@ -207,6 +209,7 @@ export async function runTvAcquisitionV2(request: RunTvAcquisitionV2Request): Pr
     ...(request.alternateCategoryParentIds?.length
       ? { alternateCategoryParentIds: request.alternateCategoryParentIds }
       : {}),
+    ...(request.stagingRootParentId ? { stagingRootParentId: request.stagingRootParentId } : {}),
     seasons: request.seasons.map((season) => ({
       seasonNumber: season.seasonNumber,
       latestAiredEpisode: season.latestAiredEpisode,

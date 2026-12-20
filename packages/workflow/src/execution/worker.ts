@@ -27,6 +27,7 @@ import {
   patrolSkipKey,
   type StoredSubscriptionPolicy,
 } from "./patrol-scope.js";
+import { shouldSkipPatrolSearch } from "./subscription-lifecycle-machine.js";
 import {
   evaluatePatrolScope,
   memoizeAccountContextResolver,
@@ -669,6 +670,16 @@ async function patrolTrackedState(args: {
       state.connectedStorageId,
       input,
     );
+    // 未上映作品（releaseDate 在未来）仅跳过资源巡检，避免空转与误报「找不到内容」。
+    const releaseCheck = shouldSkipPatrolSearch({
+      lifecycleState: "actively_hunting",
+      releaseDate: state.title.releaseDate,
+      consecutiveMisses: 0,
+      nowMs: Date.parse(now()),
+    });
+    if (releaseCheck.skip) {
+      return null;
+    }
     // Patrol dispatches by title.type: a film needs the MOVIE agent, not the
     // TV/anime agent (different semantics). (未上映/reserved films aren't tracked
     // yet; the air-time gate lands with that product state.)

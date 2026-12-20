@@ -41,6 +41,7 @@ import { inventoryCheckpoint } from "./inventory-checkpoint.js";
 interface TvV2Common {
   title: MediaTitle;
   categoryParentId: string;
+  stagingRootParentId?: string; // Optional quarantined `.staging/` root keeping temp dirs out of `Show/`.
   resourceProvider: ResourceProvider;
   storage: StorageExecutor;
   model: LanguageModel;
@@ -99,21 +100,11 @@ function resolveNow(input: { now?: () => string }): () => string {
 }
 
 // ⚠ TS does not excess-property-check spread expressions: a field spread by worker.ts that is NOT listed here is silently dropped (this happened to jevJudge on 2026-09-20 and was only caught by the live A/B). Every optional worker→workflow field must appear in TvV2Common, here, and in run-tv-v2.ts.
-function passthrough(input: TvV2Common): {
-  onInventory: NonNullable<RunTvAcquisitionV2Request["onInventory"]>;
-  searchBudget?: number;
-  maxSteps?: number;
-  preferredLanguage?: string;
-  qualityPreference?: "high" | "medium";
-  storageProvider?: string;
-  assrtToken?: string;
-  jevJudge?: JevJudge;
-  memory?: { store: AgentMemoryStore; accountId: string; drive?: string };
-  titleResearch?: TitleResearchOptions;
-} {
+function passthrough(input: TvV2Common) {
   return {
     onInventory: inventoryCheckpoint(input),
     ...memoryOption(input),
+    ...(input.stagingRootParentId ? { stagingRootParentId: input.stagingRootParentId } : {}),
     ...(input.searchBudget === undefined ? {} : { searchBudget: input.searchBudget }),
     ...(input.maxSteps === undefined ? {} : { maxSteps: input.maxSteps }),
     ...(input.preferredLanguage === undefined ? {} : { preferredLanguage: input.preferredLanguage }),
