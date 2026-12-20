@@ -131,16 +131,17 @@ function useAcquiringLiveStatus(
   const [live, setLive] = useState<LiveStatus | null>(null);
   const router = useRouter();
 
-  const fetchStatus = useCallback(async () => {
+  const fetchStatus = useCallback(async (signal?: AbortSignal) => {
     try {
       const q = new URLSearchParams();
       q.set("tmdbId", String(title.tmdbId));
       if (storageId) q.set("w", storageId);
       if (title.runId) q.set("runId", title.runId);
 
-      const res = await fetch(`/api/activity/status?${q.toString()}`);
-      if (!res.ok) return;
+      const res = await fetch(`/api/activity/status?${q.toString()}`, signal ? { signal } : undefined);
+      if (!res.ok || signal?.aborted) return;
       const data = (await res.json()) as AcquiringStatusResponse;
+      if (signal?.aborted) return;
       if (!data || data.active === false) {
         onCancelled?.();
         router.refresh();
@@ -148,16 +149,20 @@ function useAcquiringLiveStatus(
       }
       setLive(data);
     } catch {
-      // 忽略轮询网络失败
+      // Expected: ignore transient polling errors and aborts on modal close.
     }
   }, [title.tmdbId, title.runId, storageId, onCancelled, router]);
 
   useEffect(() => {
-    void fetchStatus();
+    const controller = new AbortController();
+    void fetchStatus(controller.signal);
     const interval = setInterval(() => {
-      void fetchStatus();
+      void fetchStatus(controller.signal);
     }, 2500);
-    return () => clearInterval(interval);
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+    };
   }, [fetchStatus]);
 
   return live;

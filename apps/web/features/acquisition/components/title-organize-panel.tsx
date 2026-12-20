@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../../auth/hooks/use-auth";
 
@@ -113,22 +113,33 @@ export function OrganizePanel({ tmdbId, seasonNumber }: OrganizePanelProps) {
   const { can } = useAuth();
   const allowed = can("storage:organize");
 
+  const abortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    abortRef.current?.abort();
+  }, []);
+
   const organize = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setState({ kind: "submitting" });
     try {
       const response = await fetch("/api/titles/organize", {
         method: "POST",
+        signal: controller.signal,
         headers: { "content-type": "application/json" },
         body: JSON.stringify(
           seasonNumber === undefined ? { tmdbId } : { tmdbId, seasonNumber },
         ),
       });
       const body: unknown = await response.json().catch(() => null);
+      if (controller.signal.aborted) return;
       setState(mapOrganizeResponse(response.status, body));
       // A run was persisted (organized or review), so the title's own state may have
       // moved. Refresh from the server rather than patching the DOM by hand.
       router.refresh();
-    } catch {
+    } catch (error) {
+      if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) return;
       setState({ kind: "stopped", copy: "网络错误，整理未执行", status: 0 });
     }
   }, [router, seasonNumber, tmdbId]);

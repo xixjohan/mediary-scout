@@ -49,6 +49,7 @@
     "drill:restore": "node scripts/sqlite-restore-drill.mjs",
     "audit:health": "node scripts/audit-logic-perf.mjs",
     "audit:health:live": "node scripts/audit-logic-perf.mjs --live",
+    "audit:slow": "node scripts/audit-slow-paths.mjs",
     "audit:dead": "knip",
     "upstream:audit": "node tools/upstream/audit-upstream.mjs",
     "upstream:fetch-audit": "node tools/upstream/audit-upstream.mjs --fetch",

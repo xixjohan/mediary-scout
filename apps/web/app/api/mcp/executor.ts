@@ -70,7 +70,12 @@ export async function executeSearchResources(args: Record<string, unknown>, acco
   }
 
   try {
-    const provider = await getWorkerResourceProvider(getAccountScopedSettings(accountId));
+    const provider = await getWorkerResourceProvider(
+      getAccountScopedSettings(accountId),
+      "pan115",
+      accountId,
+      { searchMode: "preview" },
+    );
     const snapshot = await provider.search({ keyword });
     return {
       ok: true,

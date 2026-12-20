@@ -278,11 +278,19 @@ function createResourceNdjsonStream(options: {
   title: MediaTitle;
   season: TrackedSeason;
   connectedStorageId: string | null;
+  signal?: AbortSignal | undefined;
 }): Response {
-  const { accountId, tmdbId, keywords, provider, cacheKeySuffix, title, season, connectedStorageId, filterPreferences } = options;
+  const { accountId, tmdbId, keywords, provider, cacheKeySuffix, title, season, connectedStorageId, filterPreferences, signal } = options;
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
+      const enqueue = (payload: unknown) => {
+        try {
+          controller.enqueue(encoder.encode(JSON.stringify(payload) + "\n"));
+        } catch {
+          // Expected: client may abort or close the stream early.
+        }
+      };
       try {
         const result = await resolveTitleResources({
           accountId,
@@ -292,19 +300,17 @@ function createResourceNdjsonStream(options: {
           cache: resourceCache,
           limiter: resourceLimiter,
           loadCachedCandidates: async () => [],
+          concurrency: 3,
+          ...(signal ? { signal } : {}),
           ...(cacheKeySuffix ? { cacheKeySuffix } : {}),
           ...(filterPreferences ? { filterPreferences } : {}),
           onChunk: (event) => {
-            controller.enqueue(
-              encoder.encode(
-                JSON.stringify({
-                  type: "chunk",
-                  newCandidates: event.newCandidates,
-                  allCandidates: event.allCandidates,
-                  progress: event.progress,
-                }) + "\n",
-              ),
-            );
+            enqueue({
+              type: "chunk",
+              newCandidates: event.newCandidates,
+              allCandidates: event.allCandidates,
+              progress: event.progress,
+            });
           },
         });
 
@@ -414,35 +420,44 @@ export async function POST(request: NextRequest) {
     customKeywords: policy?.customKeywords,
     seasonNumber,
     episodeNumber,
-  }).map((entry) => entry.keyword);
+  }).map((entry) => entry.keyword.replace(/[:：/]/g, " ").replace(/\s+/g, " ").trim());
+  const dedupedKeywords = [...new Set(keywords.filter((kw) => kw.length > 0))];
 
   const cacheKeySuffix = buildSearchCacheKey(customKeyword, seasonNumber, episodeNumber);
   const filterPreferences = await getAcquisitionFilterPreferences(getAccountScopedSettings(accountId));
   const driveProvider = await resolveDriveProvider(accountId, connectedStorageId, parsed.storageId);
-  const provider = await getWorkerResourceProvider(getAccountScopedSettings(accountId), driveProvider, accountId);
+  const provider = await getWorkerResourceProvider(
+    getAccountScopedSettings(accountId),
+    driveProvider,
+    accountId,
+    { searchMode: "preview" },
+  );
 
   if (isStreamRequested(request)) {
     return createResourceNdjsonStream({
       accountId,
       tmdbId,
-      keywords,
+      keywords: dedupedKeywords,
       provider,
       ...(cacheKeySuffix ? { cacheKeySuffix } : {}),
       title,
       season,
       connectedStorageId,
       filterPreferences,
+      signal: request.signal,
     });
   }
 
   const result = await resolveTitleResources({
     accountId,
     titleId: String(tmdbId),
-    keywords,
+    keywords: dedupedKeywords,
     search: ({ keyword }) => provider.search({ keyword }),
     cache: resourceCache,
     limiter: resourceLimiter,
     loadCachedCandidates: async () => [],
+    concurrency: 3,
+    signal: request.signal,
     ...(cacheKeySuffix ? { cacheKeySuffix } : {}),
     // 流式与非流式必须看到同一份列表：不传它，非流式路径就绕过了排毒过滤。
     filterPreferences,

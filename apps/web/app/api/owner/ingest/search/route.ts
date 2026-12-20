@@ -147,7 +147,10 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const provider = await getWorkerResourceProvider(settings, creds.provider, accountId, { backends });
+  const provider = await getWorkerResourceProvider(settings, creds.provider, accountId, {
+    backends,
+    searchMode: "preview",
+  });
   const filterPreferences = await getAcquisitionFilterPreferences(settings);
 
   const outcome = await searchOwnerIngestCandidates({

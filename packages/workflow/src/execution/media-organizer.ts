@@ -103,6 +103,34 @@ function isSafeToRemoveStaging(tree: PackageTreeFile[]): boolean {
   return totalBytes < 100 * 1024 * 1024;
 }
 
+async function removeDirsBatchSafe(
+  storage: Pick<StorageExecutor, "removeDirectory"> & Partial<Pick<StorageExecutor, "removeDirectories">>,
+  dirIds: string[],
+): Promise<{ removedIds: string[]; failedIds: string[] }> {
+  if (dirIds.length === 0) return { removedIds: [], failedIds: [] };
+  if (dirIds.length > 1 && typeof storage.removeDirectories === "function") {
+    try {
+      const batch = await storage.removeDirectories(dirIds);
+      return { removedIds: batch.removed, failedIds: batch.failed };
+    } catch {
+      // Expected: fall back to per-directory removal if batch API fails.
+    }
+  }
+  const removedIds: string[] = [];
+  const failedIds: string[] = [];
+  for (const id of dirIds) {
+    try {
+      const res = await storage.removeDirectory(id);
+      if (res.removed !== false) removedIds.push(id);
+      else failedIds.push(id);
+    } catch {
+      // Expected: single directory removal error is tracked in failedIds.
+      failedIds.push(id);
+    }
+  }
+  return { removedIds, failedIds };
+}
+
 export class MediaOrganizer {
   private readonly storage: StorageExecutor;
   private readonly archiveAdapter: StorageArchiveAdapter;
@@ -364,17 +392,14 @@ export class MediaOrganizer {
     const archivedItems: string[] = [];
     const handledWrapperIds = new Set<string>();
 
+    const emptiedWrapperIds: string[] = [];
     for (const dir of stagingChildDirs) {
       const total = totalVideosByWrapper.get(dir.id) ?? 0;
       const extracted = extractedByWrapper.get(dir.id) ?? 0;
 
       if (total > 0 && extracted >= total) {
-        // 视频全部被抽空的包装壳文件夹，直接删除清理
-        try {
-          await this.storage.removeDirectory(dir.id);
-        } catch {
-          // ignore
-        }
+        // 视频全部被抽空的包装壳文件夹，收集后批量删除清理
+        emptiedWrapperIds.push(dir.id);
         handledWrapperIds.add(dir.id);
       } else {
         // 含有落败多余版本或未被提取的包，整包归档到 Archive 目录
@@ -387,6 +412,9 @@ export class MediaOrganizer {
         archivedItems.push(dir.name);
         handledWrapperIds.add(dir.id);
       }
+    }
+    if (emptiedWrapperIds.length > 0) {
+      await removeDirsBatchSafe(this.storage, emptiedWrapperIds);
     }
 
     // 处理散落（不在任何包装文件夹内）的落败视频文件
@@ -497,17 +525,23 @@ export class MediaOrganizer {
         return { dir, tree: [] as PackageTreeFile[], ok: false as const };
       }
     });
+    const safeToRemove: Array<{ id: string; name: string }> = [];
     for (const { dir, tree, ok } of probedStaging) {
       if (!ok || !isSafeToRemoveStaging(tree)) {
         remaining.push(dir.name);
         continue;
       }
-      try {
-        await this.storage.removeDirectory(dir.id);
-        removed.push(dir.name);
-      } catch {
-        remaining.push(dir.name);
-      }
+      safeToRemove.push(dir);
+    }
+    const { removedIds, failedIds } = await removeDirsBatchSafe(
+      this.storage,
+      safeToRemove.map((d) => d.id),
+    );
+    const removedSet = new Set(removedIds);
+    const failedSet = new Set(failedIds);
+    for (const dir of safeToRemove) {
+      if (removedSet.has(dir.id) && !failedSet.has(dir.id)) removed.push(dir.name);
+      else remaining.push(dir.name);
     }
     return { removed, remaining };
   }

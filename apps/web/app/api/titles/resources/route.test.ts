@@ -364,6 +364,7 @@ describe("POST /api/titles/resources — 上游失败", () => {
         expect.anything(),
         "quark",
         "acct_default",
+        { searchMode: "preview" },
       );
     });
   });
