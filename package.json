@@ -49,6 +49,7 @@
     "drill:restore": "node scripts/sqlite-restore-drill.mjs",
     "audit:health": "node scripts/audit-logic-perf.mjs",
     "audit:health:live": "node scripts/audit-logic-perf.mjs --live",
+    "audit:dead": "knip",
     "upstream:audit": "node tools/upstream/audit-upstream.mjs",
     "upstream:fetch-audit": "node tools/upstream/audit-upstream.mjs --fetch",
     "gate:deps": "depcruise --config .dependency-cruiser.cjs --ignore-known=.dependency-cruiser-known-violations.json apps packages workers",

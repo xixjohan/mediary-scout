@@ -28,7 +28,6 @@ import type { WorkflowStatus } from "../domain/domain.js";
 import { runMovieAcquisitionV2AndPersist, runReplaceRequestV2AndPersist } from "./runner-v2.js";
 import { triggerPostIngestSyncIfSucceeded } from "../strm/pinpoint-ingest-sync.js";
 import {
-  handleWorkflowRunFailure,
   requireCategoryParent,
   resolveWorkerDeps,
   storageParentForTitle,
@@ -37,7 +36,8 @@ import {
   type QueuedType2WorkerResult,
   type ResolveAccountWorkerContext,
   type SeasonMetadataSync,
-} from "./worker.js";
+} from "./worker-shared.js";
+import { handleWorkflowRunFailure } from "./workflow-failure-handler.js";
 
 /**
  * The replace_request run: a user left a message on a work ("13、24 集发蓝", "这是假片")

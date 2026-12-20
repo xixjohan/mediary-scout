@@ -67,155 +67,28 @@ import { userMessageDrive, type UserMessageScope } from "./user-requests.js";
 // only call the other's functions at run time, never at module evaluation.
 import { queueReplaceRequest } from "./replace-request.js";
 
-/**
- * Pick the 115 landing parent for a title. Anime lands under its own parent
- * (when configured) so the 动漫 library shelf is a physically separate tree,
- * never intermixed with TV shows; everything else uses the default parent.
- */
-let warnedMissingAnimeParent = false;
-export function storageParentForTitle(
-  title: { type: MediaType },
-  storageParentDirectoryId: string | undefined,
-  animeStorageParentDirectoryId: string | undefined,
-): string | undefined {
-  if (title.type === "anime") {
-    if (animeStorageParentDirectoryId !== undefined) return animeStorageParentDirectoryId;
-    if (!warnedMissingAnimeParent && storageParentDirectoryId !== undefined) {
-      warnedMissingAnimeParent = true;
-      console.warn(
-        "[worker] animeStorageParentDirectoryId 未配置，动漫目录临时回退至 TV 目录；请在设置中指定独立动漫目录以避免分类混放",
-      );
-    }
-  }
-  return storageParentDirectoryId;
-}
-
-/**
- * Merge the per-account worker context (resolved from the run's owner) over the
- * globally-passed deps. Per-account fields (115 storage + landing CIDs) win;
- * everything else falls through to the base. No resolver → base unchanged.
- */
-export interface BaseWorkerDeps {
-  storage: StorageExecutor;
-  resourceProvider: ResourceProvider;
-  model: LanguageModel;
-  llmConfig?: { baseURL?: string; modelId?: string };
-  preferredLanguage?: string;
-  qualityPreference?: "high" | "medium";
-  storageProvider?: string;
-  assrtToken?: string;
-  jevJudge?: JevJudge;
-  agentMemory?: boolean;
-  titleResearch?: TitleResearchOptions;
-  storageParentDirectoryId?: string;
-  animeStorageParentDirectoryId?: string;
-  moviesParentDirectoryId?: string;
-  baseUrl?: string;
-  mediaServerCoordinator?: MediaServerCoordinator;
-}
-
-export async function resolveWorkerDeps(
-  resolve: ResolveAccountWorkerContext | undefined,
-  accountId: string,
-  connectedStorageId: string | null,
-  base: BaseWorkerDeps,
-): Promise<{
-  storage: StorageExecutor;
-  resourceProvider: ResourceProvider;
-  model: LanguageModel;
-  llmConfig: { baseURL?: string; modelId?: string } | undefined;
-  preferredLanguage: string | undefined;
-  qualityPreference: "high" | "medium" | undefined;
-  storageProvider: string | undefined;
-  assrtToken: string | undefined;
-  jevJudge: JevJudge | undefined;
-  agentMemory: boolean | undefined;
-  titleResearch: TitleResearchOptions | undefined;
-  storageParentDirectoryId: string | undefined;
-  animeStorageParentDirectoryId: string | undefined;
-  moviesParentDirectoryId: string | undefined;
-  baseUrl: string | undefined;
-  mediaServerCoordinator: MediaServerCoordinator | undefined;
-}> {
-  const ctx = resolve ? await resolve(accountId, connectedStorageId) : {};
-  return {
-    storage: ctx.storage ?? base.storage,
-    resourceProvider: ctx.resourceProvider ?? base.resourceProvider,
-    model: ctx.model ?? base.model,
-    // The failure-copy config must describe the model THIS run actually uses.
-    // The resolver's model wins only when it discloses its config; a resolver
-    // that overrides the model without llmConfig yields undefined → the worker
-    // falls back to the AGNOSTIC copy (never guess a config it cannot see).
-    llmConfig: ctx.model !== undefined ? ctx.llmConfig : base.llmConfig,
-    preferredLanguage: ctx.preferredLanguage ?? base.preferredLanguage,
-    qualityPreference: ctx.qualityPreference ?? base.qualityPreference,
-    storageProvider: ctx.storageProvider ?? base.storageProvider,
-    assrtToken: ctx.assrtToken ?? base.assrtToken,
-    // Jev is per-account opt-in: with a resolver, its answer is authoritative even
-    // when it has no judge — an account that never configured (or switched off) the
-    // prefilter must not inherit a judge that happens to ride in the base deps.
-    jevJudge: resolve ? ctx.jevJudge : base.jevJudge,
-    agentMemory: ctx.agentMemory ?? base.agentMemory,
-    // Web search follows the account's LLM endpoint (DeepSeek's own engine when
-    // that is what they configured). With a resolver its answer is authoritative
-    // — an account without one must not inherit another account's config.
-    titleResearch: resolve ? ctx.titleResearch : base.titleResearch,
-    storageParentDirectoryId:
-      ctx.storageParentDirectoryId ?? base.storageParentDirectoryId,
-    animeStorageParentDirectoryId:
-      ctx.animeStorageParentDirectoryId ?? base.animeStorageParentDirectoryId,
-    moviesParentDirectoryId:
-      ctx.moviesParentDirectoryId ?? base.moviesParentDirectoryId,
-    baseUrl: ctx.baseUrl ?? base.baseUrl,
-    mediaServerCoordinator: ctx.mediaServerCoordinator ?? base.mediaServerCoordinator,
-  };
-}
-
-/**
- * Refresh a tracked season's aired/total counts from TMDB. Returning null (or
- * throwing) leaves the season on its stored counts — the sweep still runs, it
- * just won't discover episodes aired since tracking began.
- */
-export type SeasonMetadataSync = (input: {
-  tmdbId: number;
-  seasonNumber: number;
-  accountId: string;
-}) => Promise<{ latestAiredEpisode: number; totalEpisodes: number } | null>;
-
-/**
- * §7: per-account worker context. After a run is claimed, the worker resolves the
- * RUN's account credentials (115 cookie via storage, landing CIDs) so a multi-user
- * acquisition transfers to the right person's 网盘. Every field is optional — the
- * resolver overrides only what is per-account (storage + CIDs); model/provider/
- * language fall through to the globally-passed values. No resolver → the function
- * uses its input deps unchanged (single-user / tests).
- */
-/** Asked right before a run is claimed or reserved as running. False = start nothing
- *  now (the web process is about to be replaced by an update); queued runs stay
- *  queued. Absent = always allowed. */
-export type MayStartRun = () => boolean;
-
-export interface AccountWorkerContext extends Partial<BaseWorkerDeps> {}
-
-export type ResolveAccountWorkerContext = (
-  accountId: string,
-  connectedStorageId?: string | null,
-) => Promise<AccountWorkerContext>;
-
-export type QueuedType2WorkerResult =
-  | {
-      status: "idle";
-    }
-  | {
-      status: "ran";
-      workflowRunId: string;
-      workflowStatus: WorkflowStatus;
-    }
-  | {
-      status: "failed";
-      workflowRunId: string;
-      errorMessage: string;
-    };
+import {
+  requireCategoryParent,
+  resolveWorkerDeps,
+  storageParentForTitle,
+  type AccountWorkerContext,
+  type BaseWorkerDeps,
+  type MayStartRun,
+  type QueuedType2WorkerResult,
+  type ResolveAccountWorkerContext,
+  type SeasonMetadataSync,
+} from "./worker-shared.js";
+export {
+  requireCategoryParent,
+  resolveWorkerDeps,
+  storageParentForTitle,
+  type AccountWorkerContext,
+  type BaseWorkerDeps,
+  type MayStartRun,
+  type QueuedType2WorkerResult,
+  type ResolveAccountWorkerContext,
+  type SeasonMetadataSync,
+};
 
 import {
   FREE_LLM_MODEL_GONE_LINE,
@@ -1221,20 +1094,6 @@ async function patrolMovie(args: {
       errorMessage,
     };
   }
-}
-
-/**
- * The V2 directory lifecycle must verify-or-create the library category parent
- * (Movies/TV/Anime); a missing parent is a misconfiguration, not a silent
- * account-root fallback (fail loud — see acquisition-hard-details).
- */
-export function requireCategoryParent(parent: string | undefined): string {
-  if (parent === undefined || parent === "") {
-    throw new Error(
-      "MEDIA_TRACK_CATEGORY_PARENT_REQUIRED: a library category parent (Movies/TV/Anime) is required for directory verify-or-create",
-    );
-  }
-  return parent;
 }
 
 export async function runQueuedMovieAcquisition(input: {

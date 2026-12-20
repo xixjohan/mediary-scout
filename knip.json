@@ -1,0 +1,76 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": [
+        "scripts/*.{mjs,js}",
+        "tools/**/*.{mjs,js}"
+      ],
+      "project": [
+        "scripts/**/*.{mjs,js}",
+        "tools/**/*.{mjs,js}"
+      ]
+    },
+    "apps/web": {
+      "next": true,
+      "entry": [
+        "app/**/*.{ts,tsx}",
+        "instrumentation.ts",
+        "next.config.{ts,mjs,js}"
+      ],
+      "project": [
+        "**/*.{ts,tsx}"
+      ]
+    },
+    "apps/host-worker": {
+      "entry": [
+        "src/index.ts"
+      ],
+      "project": [
+        "src/**/*.ts"
+      ]
+    },
+    "packages/workflow": {
+      "entry": [
+        "src/index.ts",
+        "src/domain.ts",
+        "src/workflow-scope.ts",
+        "src/search-view.ts",
+        "src/user-requests.ts"
+      ],
+      "project": [
+        "src/**/*.ts"
+      ]
+    },
+    "packages/shared": {
+      "entry": [
+        "src/index.ts"
+      ],
+      "project": [
+        "src/**/*.ts"
+      ]
+    },
+    "packages/contracts": {
+      "entry": [
+        "src/index.ts"
+      ],
+      "project": [
+        "src/**/*.ts"
+      ]
+    }
+  },
+  "ignore": [
+    "**/*.test.{ts,tsx}",
+    "**/*.spec.{ts,tsx}",
+    "**/dist/**",
+    "**/.next/**",
+    "tests/e2e/**",
+    ".commandcode/**"
+  ],
+  "ignoreDependencies": [
+    "better-sqlite3",
+    "@types/better-sqlite3",
+    "playwright",
+    "@playwright/test"
+  ]
+}
