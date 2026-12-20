@@ -11,7 +11,7 @@ export class LazyStagingHandle {
     initialId: string | undefined,
     private readonly creator: (() => Promise<string>) | undefined,
   ) {
-    this.currentId = initialId;
+    this.currentId = initialId || undefined;
   }
 
   get id(): string | undefined {

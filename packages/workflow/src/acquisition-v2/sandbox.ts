@@ -925,7 +925,7 @@ export class TaskSandbox {
     const held = this.reserveSubmission(input.candidateId);
     if (held) throw new Error(sameLinkError(input.candidateId, held));
     this.transferAttempted = true;
-    const stagingId = await this.ensureStagingId();
+    const stagingId = this.stagingHandle.id || (await this.ensureStagingId());
     let attempt;
     try {
       attempt = await this.storage.transferCandidate({

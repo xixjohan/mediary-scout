@@ -86,28 +86,71 @@ function scoreBonusFeatures(title: string, candidate: CandidateLike): number {
   return score;
 }
 
+export interface CandidateScoreBreakdown {
+  score: number;
+  matchedResolution: "4k" | "1080p" | "720p" | "other";
+  hasChineseSub: boolean;
+  reasons: string[];
+  rejectedReason?: string | undefined;
+}
+
+function deriveRejectedReason(poison: number, neg: number, score: number): string | undefined {
+  if (poison <= -500) return "poison_or_archive";
+  if (neg <= -100) return "trailer_or_sample";
+  if (score <= -100) return "low_score";
+  return undefined;
+}
+
+function resolvePackScore(title: string, packContext: PackArbitrationContext | undefined): number {
+  if (!packContext || packContext.totalEpisodesCount <= 0) return 0;
+  return arbitrateReleasePack({
+    resourceName: title,
+    missingEpisodesCount: packContext.missingEpisodesCount,
+    totalEpisodesCount: packContext.totalEpisodesCount,
+  }).scoreModifier;
+}
+
+function hasChineseSubLabel(title: string): boolean {
+  return (
+    title.includes("内嵌") ||
+    title.includes("中字") ||
+    title.includes("简繁") ||
+    title.includes("双语")
+  );
+}
+
+export function explainCandidateScore(
+  candidate: CandidateLike,
+  qualityPreference = "4K",
+  packContext?: PackArbitrationContext,
+): CandidateScoreBreakdown {
+  const title = (candidate.title || "").toLowerCase();
+  const reasons: string[] = [];
+  const neg = scoreNegativeKeywords(title);
+  if (neg < 0) reasons.push(`negative:${neg}`);
+  const poison = scorePoisonAndJunk(title, candidate.sizeBytes);
+  if (poison < 0) reasons.push(`poison:${poison}`);
+  const matchedResolution = detectResolution(title);
+  const resScore = scoreResolution(title, qualityPreference);
+  if (resScore > 0) reasons.push(`${matchedResolution}:+${resScore}`);
+  const hasChineseSub = hasChineseSubLabel(title);
+  const bonus = scoreBonusFeatures(title, candidate);
+  if (hasChineseSub) reasons.push("zh-sub:+15");
+  const metaBonus = bonus - (hasChineseSub ? 15 : 0);
+  if (metaBonus > 0) reasons.push(`meta:+${metaBonus}`);
+  const packScore = resolvePackScore(candidate.title, packContext);
+  if (packScore !== 0) reasons.push(`pack:${packScore > 0 ? `+${packScore}` : packScore}`);
+  const score = neg + poison + resScore + bonus + packScore;
+  const rejectedReason = deriveRejectedReason(poison, neg, score);
+  return { score, matchedResolution, hasChineseSub, reasons, ...(rejectedReason ? { rejectedReason } : {}) };
+}
+
 export function scoreCandidate(
   candidate: CandidateLike,
   qualityPreference = "4K",
   packContext?: PackArbitrationContext,
 ): number {
-  const title = (candidate.title || "").toLowerCase();
-  let packScore = 0;
-  if (packContext && packContext.totalEpisodesCount > 0) {
-    const verdict = arbitrateReleasePack({
-      resourceName: candidate.title,
-      missingEpisodesCount: packContext.missingEpisodesCount,
-      totalEpisodesCount: packContext.totalEpisodesCount,
-    });
-    packScore = verdict.scoreModifier;
-  }
-  return (
-    scoreNegativeKeywords(title) +
-    scorePoisonAndJunk(title, candidate.sizeBytes) +
-    scoreResolution(title, qualityPreference) +
-    scoreBonusFeatures(title, candidate) +
-    packScore
-  );
+  return explainCandidateScore(candidate, qualityPreference, packContext).score;
 }
 
 export function pickBestCandidate<T extends CandidateLike>(
@@ -399,6 +442,7 @@ export async function executeDeterministicFallback(
     keyword?: string;
     season?: number;
     packContext?: PackArbitrationContext;
+    preferredCandidate?: { snapshotId: string; candidateId: string };
   },
 ): Promise<{ success: boolean; candidateTitle?: string; reason?: string }> {
   try {
@@ -414,19 +458,24 @@ export async function executeDeterministicFallback(
       return { success: false, reason: "快照中候选资源为空" };
     }
 
-    const best = pickBestCandidate(
-      allCandidates.map((i) => i.candidate),
-      options.qualityPreference ?? "4K",
-      options.packContext,
-    );
-    if (!best) {
+    const matched = options.preferredCandidate
+      ? allCandidates.find(
+          (i) =>
+            i.snapshot.id === options.preferredCandidate!.snapshotId &&
+            i.candidate.id === options.preferredCandidate!.candidateId,
+        )
+      : (() => {
+          const best = pickBestCandidate(
+            allCandidates.map((i) => i.candidate),
+            options.qualityPreference ?? "4K",
+            options.packContext,
+          );
+          return best ? allCandidates.find((i) => i.candidate.id === best.id) : undefined;
+        })();
+    if (!matched) {
       return { success: false, reason: "未找到评分合格的候选资源" };
     }
-
-    const matched = allCandidates.find((i) => i.candidate.id === best.id);
-    if (!matched) {
-      return { success: false, reason: "候选元数据关联缺失" };
-    }
+    const best = matched.candidate;
 
     const transferResult = await sandbox.transferCandidate({
       snapshotId: matched.snapshot.id,

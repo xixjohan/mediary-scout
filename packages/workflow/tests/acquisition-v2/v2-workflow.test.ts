@@ -44,6 +44,49 @@ function searchThenReportModel() {
   });
 }
 
+function oneCandidateProvider(): ResourceProvider {
+  return {
+    search: async ({ keyword }): Promise<ResourceSnapshot> => ({
+      id: "snap_one",
+      provider: "pansou",
+      keyword,
+      candidates: [
+        {
+          id: "cand_1",
+          snapshotId: "snap_one",
+          index: 0,
+          title: "Show S01E01 1080p",
+          source: "pansou",
+          type: "magnet",
+          providerPayload: { url: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567" },
+        },
+      ],
+      createdAt: "2026-06-14T00:00:00.000Z",
+    }),
+  };
+}
+
+/** Model that transfers the first candidate (materializing lazy staging) then reports no coverage / throws. */
+function transferThenFinishOrThrowModel(throwMsg?: string) {
+  let i = 0;
+  const tool = (name: string, input: unknown) => ({
+    content: [{ type: "tool-call" as const, toolCallId: `ct${i}`, toolName: name, input: JSON.stringify(input) }],
+    finishReason: { unified: "tool-calls" as const, raw: "tool-calls" as const },
+    usage: USAGE,
+    warnings: [],
+  });
+  return new MockLanguageModelV3({
+    doGenerate: async () => {
+      i += 1;
+      if (i === 1) return tool("searchResources", { keyword: "show" });
+      if (i === 2) return tool("transferCandidate", { snapshotId: "s1", candidateId: "s1-1" });
+      if (throwMsg) throw new Error(throwMsg);
+      if (i === 3) return tool("reportNoCoverage", { reason: "incomplete" });
+      return { content: [{ type: "text" as const, text: "done" }], finishReason: { unified: "stop" as const, raw: "stop" as const }, usage: USAGE, warnings: [] };
+    },
+  });
+}
+
 describe("runAcquisitionV2Workflow — outer orchestration (dirs → sync → agent → reconcile)", () => {
   it("ensures dirs, computes the cross-season need, runs the agent, reconciles", async () => {
     const executor = new FakeStorageExecutor();
@@ -58,9 +101,9 @@ describe("runAcquisitionV2Workflow — outer orchestration (dirs → sync → ag
       qualityPreference: "1080p",
     });
 
-    // directory tree was verify-or-created
+    // directory tree was verify-or-created; lazy staging stays uncreated on 0-transfer runs
     expect(result.directories.seasonDirectoryIds[1]).toBeDefined();
-    expect(result.directories.stagingDirectoryId).toContain(result.directories.showDirectoryId);
+    expect(result.directories.stagingDirectoryId).toBe("");
     // the need was computed from empty storage (all three aired episodes missing)
     expect(result.missingBefore).toEqual(["S01E01", "S01E02", "S01E03"]);
     // nothing covered them → still missing after reconcile (honest gap)
@@ -127,9 +170,9 @@ describe("runAcquisitionV2Workflow — outer orchestration (dirs → sync → ag
     }
     const executor = new SilentNoopDeleteExecutor();
     const result = await runAcquisitionV2Workflow({
-      provider: emptyProvider(),
+      provider: oneCandidateProvider(),
       executor,
-      model: searchThenReportModel(),
+      model: transferThenFinishOrThrowModel(),
       workflowRunId: "run-leak",
       title: { name: "Show", year: 2024, aliases: [], tmdbId: 42 },
       categoryParentId: "tv_root",
@@ -160,9 +203,9 @@ describe("runAcquisitionV2Workflow — outer orchestration (dirs → sync → ag
       }
     }
     const result = await runAcquisitionV2Workflow({
-      provider: emptyProvider(),
+      provider: oneCandidateProvider(),
       executor: new BlindCleanupExecutor(),
-      model: searchThenReportModel(),
+      model: transferThenFinishOrThrowModel(),
       workflowRunId: "run-unverified",
       title: { name: "Show", year: 2024, aliases: [], tmdbId: 42 },
       categoryParentId: "tv_root",
@@ -204,15 +247,11 @@ describe("runAcquisitionV2Workflow — outer orchestration (dirs → sync → ag
         return { removed: true };
       }
     }
-    const model = new MockLanguageModelV3({
-      doGenerate: async () => {
-        throw new Error("agent model unavailable");
-      },
-    });
+    const model = transferThenFinishOrThrowModel("agent model unavailable");
     let caught: unknown;
     try {
       await runAcquisitionV2Workflow({
-        provider: emptyProvider(),
+        provider: oneCandidateProvider(),
         executor: new SilentNoopDeleteExecutor(),
         model,
         workflowRunId: "run-leak-throw",

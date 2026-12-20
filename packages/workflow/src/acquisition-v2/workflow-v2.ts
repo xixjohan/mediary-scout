@@ -19,6 +19,7 @@ import type { DeadLinkStore } from "./dead-links.js";
 import { readLandedSize } from "./landed-size.js";
 import type { AgentToolEvent } from "./activity.js";
 import { runAcquisitionV2, type AcquisitionV2Outcome, type RunAcquisitionV2Request, type RunAcquisitionV2Result } from "./orchestrator.js";
+import { resolveAcquisitionExecutionMode } from "./rule-first-fast-path.js";
 import type { JevJudge } from "../providers/jev-judge.js";
 import { syncSeasonNeed } from "./sync-need.js";
 import { episodeCodeFromFileName } from "../domain/episode-code.js";
@@ -280,6 +281,7 @@ export async function runAcquisitionV2Workflow(
 
   // Run the strong TV/anime agent over the sandbox.
   const v2 = await runAcquisitionV2({
+    executionMode: resolveAcquisitionExecutionMode(),
     onSeasonVerified: async (inventory) => {
       await request.onInventory?.(inventory);
       // Keep the terminal report consistent with files already committed by the

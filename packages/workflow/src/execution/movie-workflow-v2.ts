@@ -25,6 +25,7 @@ import type { DeadLinkStore } from "../acquisition-v2/dead-links.js";
 import { readLandedSize, type LandedSize } from "../acquisition-v2/landed-size.js";
 import type { AgentToolEvent } from "../acquisition-v2/activity.js";
 import { runAcquisitionV2, type RunAcquisitionV2Request, type RunAcquisitionV2Result } from "../acquisition-v2/orchestrator.js";
+import { resolveAcquisitionExecutionMode } from "../acquisition-v2/rule-first-fast-path.js";
 import type { AcquisitionOperationsSession } from "../acquisition-v2/operations-session.js";
 import type { JevJudge } from "../providers/jev-judge.js";
 import { getQualityGuidance, getSearchRecipe } from "../acquisition-v2/search-profile.js";
@@ -194,6 +195,7 @@ export async function runMovieAcquisitionV2(
   const resolvedQualityPreference = resolveMovieQualityPreference(request.qualityPreference);
 
   const v2 = await runAcquisitionV2({
+    executionMode: resolveAcquisitionExecutionMode(),
     provider: request.resourceProvider,
     executor: request.storage,
     model: request.model,

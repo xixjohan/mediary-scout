@@ -1,3 +1,4 @@
+import { tryOrchestratorFastPath, type AcquisitionExecutionMode } from "./rule-first-fast-path.js";
 import { memoryTitleKey, type AgentMemory, type AgentMemoryStore } from "../domain/agent-memory.js";
 import { buildReflectionDigest, runMemoryReflection } from "./agent-loop.js";
 import type { LanguageModel } from "ai";
@@ -65,6 +66,7 @@ export interface RunAcquisitionV2Request {
   /** 预搜退避重试的等待毫秒数(sandbox 默认 PRESEARCH_RETRY_DELAY_MS)。测试注入 0。 */
   presearchRetryDelayMs?: number;
   maxSteps?: number;
+  executionMode?: AcquisitionExecutionMode | undefined;
   preferredLanguage?: string;
   /** TMDB origin_country of the title — when it includes CN the movie prompt skips
    *  the 中文 subtitle floor (国产片 natively Chinese-spoken). */
@@ -617,9 +619,7 @@ export async function runAcquisitionV2(request: RunAcquisitionV2Request): Promis
     ...(request.preferredLanguage === undefined ? {} : { preferredLanguage: request.preferredLanguage }),
     ...(request.originCountries === undefined ? {} : { originCountries: request.originCountries }),
     ...(request.searchHints === undefined ? {} : { searchHints: request.searchHints }),
-    ...(request.subscriptionSearchKeywords === undefined
-      ? {}
-      : { customSearchKeywords: request.subscriptionSearchKeywords }),
+    ...(request.subscriptionSearchKeywords === undefined ? {} : { customSearchKeywords: request.subscriptionSearchKeywords }),
     ...(request.qualityGuidance === undefined ? {} : { qualityGuidance: request.qualityGuidance }),
     ...(request.storageProvider === undefined ? {} : { storageProvider: request.storageProvider }),
     ...(subtitleActive ? { subtitle: true } : {}),
@@ -655,11 +655,11 @@ export async function runAcquisitionV2(request: RunAcquisitionV2Request): Promis
   };
 
   let result: AcquisitionAgentResult;
+  let usedFastPath = false;
   try {
-    result =
-      request.target.kind === "tv"
-        ? await runTvAnimeTaskAgent({ ...common, target: stripKind(request.target) })
-        : await runMovieTaskAgent({ ...common, target: stripKind(request.target) });
+    const fast = await tryOrchestratorFastPath({ executionMode: request.executionMode, sandbox, target: request.target, stagingRecovery: request.stagingRecovery, hasUserRequest: Boolean(userRequest) });
+    if (fast) { result = fast; usedFastPath = true; }
+    else { result = request.target.kind === "tv" ? await runTvAnimeTaskAgent({ ...common, target: stripKind(request.target) }) : await runMovieTaskAgent({ ...common, target: stripKind(request.target) }); }
   } catch (error) {
     const attempted = storage.attempts().length > 0 || (await sandbox.hasTransferEvidence());
     throw attachTransferAttemptedOnThrow(error, attempted);
@@ -681,7 +681,7 @@ export async function runAcquisitionV2(request: RunAcquisitionV2Request): Promis
 
   // Post-run reflection: best-effort, never changes the outcome.
   // A staging recovery is not an acquisition the next run should learn from.
-  if (memoryBinding && !request.stagingRecovery) {
+  if (memoryBinding && !request.stagingRecovery && !usedFastPath) {
     // Built from outside data (candidate titles, provider messages) — inside the
     // best-effort boundary: a digest that cannot be built falls back to the coverage
     // line; it never turns a finished acquisition into a failed run.
