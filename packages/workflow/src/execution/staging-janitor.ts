@@ -44,6 +44,8 @@ export interface StagingJanitorDrive {
   provider: string;
   tvCid: string | null;
   animeCid: string | null;
+  /** Optional quarantined `.staging/` root CID; swept directly when present. */
+  stagingRootCid?: string | null;
   executor: Partial<
     Pick<StorageExecutor, "listChildDirectories" | "listTree" | "listSubdirectories" | "removeDirectory" | "removeDirectories">
   >;
@@ -189,6 +191,48 @@ async function sweepDrive(
   let skippedDeep = 0;
   let removedUntracked = 0;
   let skippedUnmatched = 0;
+
+  if (drive.stagingRootCid) {
+    const quarantined = await pace(() => executor.listChildDirectories(drive.stagingRootCid!));
+    const safeEmptyIds: string[] = [];
+    for (const child of quarantined) {
+      const runId = stagingRunId(child.name);
+      if (!runId) continue;
+      const snapshot = await repository.getWorkflowRunSnapshot(runId, drive.accountId);
+      if (!settledForSweep(snapshot, now)) continue;
+      const tree = await pace(() => executor.listTree({ directoryId: child.id, maxDepth: JANITOR_LIST_DEPTH }));
+      const subdirs =
+        typeof executor.listSubdirectories === "function"
+          ? await pace(() => executor.listSubdirectories!({ directoryId: child.id, maxDepth: JANITOR_LIST_DEPTH }))
+          : null;
+      if (subdirs === null || subdirs.some((dir) => subdirectorySitsAtDepthLimit(dir.path))) {
+        skippedDeep += 1;
+        continue;
+      }
+      const again = await repository.getWorkflowRunSnapshot(runId, drive.accountId);
+      if (runCameBack(snapshot, again)) continue;
+      const hasVideos = tree.some((file) => isVideoFile(file.path));
+      const allJunk = tree.every((file) => isSafeStagingRemnant(file.path.split("/").pop() ?? "", file.sizeBytes));
+      if (tree.length === 0 || allJunk || !hasVideos) {
+        safeEmptyIds.push(child.id);
+      } else {
+        skippedUnmatched += 1;
+      }
+    }
+    if (safeEmptyIds.length > 0) {
+      if (typeof executor.removeDirectories === "function") {
+        const batch = await pace(() => executor.removeDirectories!(safeEmptyIds));
+        removed += batch.removed.length;
+        notRemoved += batch.failed.length;
+      } else {
+        for (const id of safeEmptyIds) {
+          const result = await pace(() => executor.removeDirectory(id));
+          if (result.removed) removed += 1;
+          else notRemoved += 1;
+        }
+      }
+    }
+  }
 
   const shows: Array<{ id: string; name: string; type: "tv" | "anime" }> = [];
   for (const category of [

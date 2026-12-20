@@ -15,10 +15,8 @@ import {
   type ArchiveCategory,
 } from "../storage/storage-archive-adapter.js";
 import { canonicalMovieFileName } from "../domain/movie-file-name.js";
-import {
-  placePrimaryTvEpisodes,
-  type RenameFailure,
-} from "./media-organizer-tv-helpers.js";
+import { placePrimaryTvEpisodes, type RenameFailure } from "./media-organizer-tv-helpers.js";
+import { candidateIdentityOf } from "./title-identity.js";
 
 export type { RenameFailure };
 
@@ -567,10 +565,17 @@ export class MediaOrganizer {
       return { status: "no_media", placedEpisodes: [], archivedCount: 0, archivedItems: [], stagingRemoved: true };
     }
 
-    const { candidates, totalVideosByWrapper } = this.collectCandidatesFromTree(
+    const { candidates: rawCandidates, totalVideosByWrapper } = this.collectCandidatesFromTree(
       stagingTree,
       stagingChildByName,
     );
+    const showYear = typeof input.year === "number" && input.year > 0 ? input.year : Number(input.year) || 0;
+    const candidates = rawCandidates.filter((c) => {
+      const ident = candidateIdentityOf(c.name);
+      if (ident.tmdbId !== null && input.tmdbId > 0 && ident.tmdbId !== input.tmdbId) return false;
+      if (showYear > 0 && ident.year !== null && (ident.year < showYear - 1 || ident.year > showYear + 10)) return false;
+      return true;
+    });
     if (candidates.length === 0) {
       return { status: "no_media", placedEpisodes: [], archivedCount: 0, archivedItems: [], stagingRemoved: false };
     }

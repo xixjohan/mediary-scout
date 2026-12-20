@@ -21,7 +21,7 @@ import {
   resolveGlobalWorkspace,
 } from "../../../../lib/workflow-runtime";
 import { seriesTargetFor } from "../../../../lib/title-hub";
-import { recordResourcesInSearchIndex } from "../../../../lib/root-cause-stores";
+import { recordResourcesInSearchIndex, getSearchIndexStore } from "../../../../lib/root-cause-stores";
 import { buildSearchCacheKey, resourceCache, resourceLimiter } from "./cache";
 
 /**
@@ -409,6 +409,35 @@ function isStreamRequested(request: NextRequest): boolean {
   if (request.nextUrl.searchParams.get("stream") === "1") return true;
   const accept = request.headers.get("accept");
   return Boolean(accept && accept.includes("application/x-ndjson"));
+}
+
+/**
+ * GET /api/titles/resources?q=<keyword>&limit=30 — FTS5 (`trigram`) local candidate pool fast lookup (<10ms).
+ */
+export async function GET(request: NextRequest) {
+  await connection();
+  const gate = await requirePermission(request, "media:search");
+  if (gate instanceof Response) return gate;
+
+  const q = request.nextUrl.searchParams.get("q")?.trim() ?? "";
+  if (q.length === 0) {
+    return NextResponse.json({ error: "q is required" }, { status: 400, headers: NO_STORE });
+  }
+  const rawLimit = Number(request.nextUrl.searchParams.get("limit") ?? 30);
+  const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.floor(rawLimit))) : 30;
+  try {
+    const t0 = Date.now();
+    const items = getSearchIndexStore().searchLocal(q, limit);
+    return NextResponse.json(
+      { query: q, count: items.length, elapsedMs: Date.now() - t0, items },
+      { headers: NO_STORE },
+    );
+  } catch (error) {
+    return NextResponse.json(
+      { error: "search index unavailable", detail: error instanceof Error ? error.message : String(error) },
+      { status: 500, headers: NO_STORE },
+    );
+  }
 }
 
 export async function POST(request: NextRequest) {
