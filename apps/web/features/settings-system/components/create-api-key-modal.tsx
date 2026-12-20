@@ -2,18 +2,12 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { createPortal } from "react-dom";
-import {
-  ChevronDown,
-  ChevronUp,
-  Shield,
-  Sparkles,
-  X,
-} from "lucide-react";
+import { X } from "lucide-react";
 import {
   ApiKeyPermissionPreset,
   type ApiKeyPermissionModule,
-  type PermissionStrategyType,
 } from "@media-track/shared";
+import { ApiKeyPermissionMatrix } from "./api-key-permission-matrix";
 
 export function CreateApiKeyModal({
   catalog,
@@ -41,13 +35,6 @@ export function CreateApiKeyModal({
     );
     return leaves.filter((id) => allowed.has(id));
   });
-  const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({
-    media: true,
-    storage: true,
-    workflow: true,
-    assistant: true,
-    system: true,
-  });
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const [mounted, setMounted] = useState(false);
@@ -60,38 +47,6 @@ export function CreateApiKeyModal({
       document.body.style.overflow = prevOverflow;
     };
   }, []);
-
-  const handleApplyStrategy = (strategy: PermissionStrategyType) => {
-    const leaves = ApiKeyPermissionPreset.applyStrategy(strategy, catalog);
-    const allowed = new Set(
-      catalog.flatMap((m) => m.leaves.filter((l) => l.isAllowed !== false).map((l) => l.id))
-    );
-    setSelectedPermissions(leaves.filter((id) => allowed.has(id)));
-  };
-
-  const handleToggleModule = (module: ApiKeyPermissionModule) => {
-    const currentSet = new Set(selectedPermissions);
-    const allowedLeaves = module.leaves.filter((l) => l.isAllowed !== false);
-    const allowedIds = allowedLeaves.map((l) => l.id);
-    if (allowedIds.length === 0) return;
-
-    const allChecked = allowedIds.every((id) => currentSet.has(id));
-    if (allChecked) {
-      setSelectedPermissions((prev) => prev.filter((id) => !allowedIds.includes(id)));
-    } else {
-      setSelectedPermissions((prev) => Array.from(new Set([...prev, ...allowedIds])));
-    }
-  };
-
-  const handleToggleLeaf = (leafId: string) => {
-    setSelectedPermissions((prev) =>
-      prev.includes(leafId) ? prev.filter((id) => id !== leafId) : [...prev, leafId]
-    );
-  };
-
-  const toggleModuleAccordion = (modId: string) => {
-    setExpandedModules((prev) => ({ ...prev, [modId]: !prev[modId] }));
-  };
 
   const handleSubmit = () => {
     if (!createName.trim()) {
@@ -315,188 +270,11 @@ export function CreateApiKeyModal({
             )}
           </div>
 
-          {/* 策略模式预设按钮 */}
-          <div>
-            <label style={{ display: "block", fontSize: "0.85rem", marginBottom: "0.35rem", color: "var(--text-muted)" }}>
-              快速策略预设 (Strategy Presets)
-            </label>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => handleApplyStrategy("safe_automation")}
-                style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}
-              >
-                <Shield size={13} /> 安全自动化 (推荐)
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => handleApplyStrategy("readonly")}
-                style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}
-              >
-                <Sparkles size={13} /> 只读模式
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => handleApplyStrategy("full")}
-                style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}
-              >
-                完整权限 (排除高危)
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => handleApplyStrategy("clear")}
-              >
-                清空选择
-              </button>
-            </div>
-          </div>
-
-          {/* 树状权限勾选矩阵 */}
-          <div>
-            <label style={{ display: "block", fontSize: "0.85rem", marginBottom: "0.5rem", fontWeight: 600 }}>
-              权限范围 ({selectedPermissions.length} 项已选择)
-            </label>
-            <div style={{ display: "grid", gap: "0.6rem" }}>
-              {catalog.map((module) => {
-                const allowedLeaves = module.leaves.filter((l) => l.isAllowed !== false);
-                const hasAllowed = allowedLeaves.length > 0;
-                const checkedCount = allowedLeaves.filter((l) => selectedPermissions.includes(l.id)).length;
-                const isChecked = hasAllowed && checkedCount === allowedLeaves.length;
-                const isIndeterminate = checkedCount > 0 && checkedCount < allowedLeaves.length;
-                const isExpanded = expandedModules[module.id] ?? true;
-
-                return (
-                  <div
-                    key={module.id}
-                    style={{
-                      border: "1px solid var(--border-subtle)",
-                      borderRadius: "8px",
-                      overflow: "hidden",
-                    }}
-                  >
-                    <div
-                      style={{
-                        background: "var(--bg-hover)",
-                        padding: "0.5rem 0.8rem",
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                      }}
-                    >
-                      <label
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "0.5rem",
-                          cursor: hasAllowed ? "pointer" : "not-allowed",
-                          opacity: hasAllowed ? 1 : 0.6,
-                          fontWeight: 600,
-                          fontSize: "0.9rem",
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          disabled={!hasAllowed}
-                          ref={(el) => {
-                            if (el) el.indeterminate = isIndeterminate;
-                          }}
-                          onChange={() => handleToggleModule(module)}
-                        />
-                        {module.name}
-                        <span style={{ fontSize: "0.8rem", fontWeight: "normal", color: "var(--text-muted)" }}>
-                          ({module.description})
-                        </span>
-                      </label>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => toggleModuleAccordion(module.id)}
-                        style={{ padding: "0.15rem 0.4rem", border: "none", background: "transparent" }}
-                      >
-                        {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                      </button>
-                    </div>
-
-                    {isExpanded && (
-                      <div style={{ padding: "0.6rem 1rem", display: "grid", gap: "0.5rem", background: "var(--bg-surface)" }}>
-                        {module.leaves.map((leaf) => {
-                          const isAllowed = leaf.isAllowed !== false;
-                          const checked = selectedPermissions.includes(leaf.id);
-                          return (
-                            <label
-                              key={leaf.id}
-                              style={{
-                                display: "flex",
-                                justifyContent: "space-between",
-                                alignItems: "center",
-                                fontSize: "0.85rem",
-                                cursor: isAllowed ? "pointer" : "not-allowed",
-                                opacity: isAllowed ? 1 : 0.5,
-                                padding: "0.2rem 0",
-                              }}
-                            >
-                              <span style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem" }}>
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  disabled={!isAllowed}
-                                  onChange={() => isAllowed && handleToggleLeaf(leaf.id)}
-                                />
-                                <strong>{leaf.name}</strong>
-                                <span style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}>
-                                  {leaf.description}
-                                </span>
-                              </span>
-
-                              <span style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
-                                {leaf.supportsMcp && (
-                                  <span
-                                    className="badge is-on"
-                                    style={{ fontSize: "0.7rem", padding: "0.1rem 0.4rem" }}
-                                    title="此权限支持通过 MCP Server 向 AI Agent 动态投影"
-                                  >
-                                    MCP
-                                  </span>
-                                )}
-
-                                {!isAllowed && (
-                                  <span
-                                    className="badge is-error"
-                                    style={{ fontSize: "0.7rem", padding: "0.1rem 0.4rem" }}
-                                    title="超出您当前角色的权限委派边界"
-                                  >
-                                    超出当前角色
-                                  </span>
-                                )}
-
-                                <span
-                                  className={`badge ${
-                                    leaf.riskLevel === "Dangerous"
-                                      ? "is-error"
-                                      : leaf.riskLevel === "Execute"
-                                        ? "is-warn"
-                                        : "is-on"
-                                  }`}
-                                  style={{ fontSize: "0.7rem", padding: "0.1rem 0.4rem" }}
-                                >
-                                  {leaf.riskLevel}
-                                </span>
-                              </span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          <ApiKeyPermissionMatrix
+            catalog={catalog}
+            selectedPermissions={selectedPermissions}
+            onChange={setSelectedPermissions}
+          />
 
           {/* 弹窗底部操作 */}
           <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.75rem", marginTop: "0.5rem" }}>
