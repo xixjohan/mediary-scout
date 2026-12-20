@@ -31,7 +31,9 @@
     "@media-track/contracts": "*",
     "@media-track/shared": "*",
     "anitomy": "^0.0.35",
+    "fastest-levenshtein": "^1.0.16",
     "kysely": "^0.29.7",
+    "opencc-js": "^1.4.2",
     "parse-torrent-title": "^3.0.1",
     "xstate": "^5.33.3"
   },

@@ -8,6 +8,7 @@
  * 可通过环境变量 MEDIA_TRACK_ACQUISITION_MODE=agent-first 一键切回旧模式。
  */
 
+import { titleMatchesTarget } from "../domain/title-match-utils.js";
 import {
   executeDeterministicFallback,
   explainCandidateScore,
@@ -32,19 +33,8 @@ export function resolveAcquisitionExecutionMode(
   return "rule-first";
 }
 
-function normalizeMatchText(raw: string): string {
-  return raw
-    .toLowerCase()
-    .replace(/[\s._\-:：·•,，。！？!?()（）[\]【】《》/\\]/g, "");
-}
-
 function matchesAnyTargetTitle(candidateTitle: string, titles: readonly string[]): boolean {
-  const normCand = normalizeMatchText(candidateTitle);
-  if (!normCand) return false;
-  return titles.some((t) => {
-    const normTitle = normalizeMatchText(t);
-    return normTitle.length >= 2 && normCand.includes(normTitle);
-  });
+  return titles.some((t) => titleMatchesTarget(candidateTitle, t));
 }
 
 function matchesMovieYear(candidateTitle: string, targetYear: number): boolean {

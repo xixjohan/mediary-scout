@@ -67,6 +67,27 @@ describe("evaluateFastPathEligibility", () => {
     expect(verdict.score).toBeGreaterThanOrEqual(50);
   });
 
+  it("matches Traditional Chinese titles via opencc-js and rejects short fuzzy collisions", () => {
+    const trad = evaluateFastPathEligibility({
+      snapshots: [makeSnapshot([{ id: "c_tc", title: "[喵萌奶茶屋] 進擊的巨人 S01E01 1080p 簡日" }])],
+      title: "进击的巨人",
+      movie: false,
+      qualityPreference: "1080p",
+    });
+    expect(trad.eligible).toBe(true);
+    expect(trad.candidateId).toBe("c_tc");
+
+    const typo = evaluateFastPathEligibility({
+      snapshots: [makeSnapshot([{ id: "c_typo", title: "Interstelar 2014 2160p 中字" }])],
+      title: "星际穿越",
+      aliases: ["Interstellar"],
+      year: 2014,
+      movie: true,
+      qualityPreference: "4K",
+    });
+    expect(typo.eligible).toBe(false); // full release string longer than alias → safe no-false-positive
+  });
+
   it("rejects mismatched title or wrong movie year", () => {
     const wrongTitle = evaluateFastPathEligibility({
       snapshots: [makeSnapshot([{ id: "c1", title: "Totally.Different.Movie.2014.2160p" }])],

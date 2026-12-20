@@ -83,6 +83,7 @@
     "@types/react-dom": "^19.2.3",
     "dependency-cruiser": "^16.10.4",
     "eslint": "^10.5.0",
+    "knip": "^6.57.0",
     "playwright": "^1.60.0",
     "typescript": "^5.9.0",
     "typescript-eslint": "^8.61.1",

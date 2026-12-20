@@ -1,5 +1,6 @@
 import { parseMediaFileName } from "../providers/media-title-parser.js";
 import { normalizeResourceLabel } from "../domain/resource-label.js";
+import { toSimplifiedChinese } from "../domain/title-match-utils.js";
 
 /**
  * 作品身份闸门（Identity Gate）。
@@ -90,8 +91,8 @@ export function candidateIdentityOf(name: string): CandidateIdentity {
   return {
     tmdbId: Number.isSafeInteger(parsedTmdb) ? parsedTmdb : null,
     year,
-    label: normalizeResourceLabel(parsed.title ?? name),
-    leadingLabel: leadingLabelOf(name),
+    label: normalizeResourceLabel(toSimplifiedChinese(parsed.title ?? name)),
+    leadingLabel: normalizeResourceLabel(toSimplifiedChinese(leadingLabelOf(name))),
     parsedTitle: parsed.title ?? null,
   };
 }
@@ -107,7 +108,7 @@ function identityLabels(identity: TitleIdentity): string[] {
   for (const raw of identity.titles) {
     const clean = raw.trim();
     if (clean.length === 0) continue;
-    const label = normalizeResourceLabel(clean);
+    const label = normalizeResourceLabel(toSimplifiedChinese(clean));
     if (label.length > 0) labels.add(label);
   }
   return [...labels];

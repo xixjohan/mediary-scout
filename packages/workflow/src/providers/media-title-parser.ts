@@ -11,7 +11,35 @@
  * 纯函数、零 IO、微秒级：tests/media-title-parser.test.ts 有性能护栏。
  */
 import { Parser as AnitomyParser } from "anitomy";
-import { parse as parseTorrentTitle } from "parse-torrent-title";
+import { Parser as PtnParser, addDefaults } from "parse-torrent-title";
+
+interface ExtendedPtnResult {
+  season?: number;
+  episode?: number;
+  year?: number;
+  resolution?: string;
+  source?: string;
+  codec?: string;
+  group?: string;
+  title?: string;
+  zhSubtitle?: boolean;
+  zhEpisodeCount?: number;
+  siteWatermark?: string;
+}
+
+const ptn = new PtnParser();
+addDefaults(ptn);
+ptn.addHandler(
+  "zhSubtitle",
+  /(?:简繁|简日|繁日|中字|双语|内嵌|内封|国语|粤语|\bCHS\b|\bCHT\b|\bJPSC\b|\bJPTC\b|\bBIG5\b)/i,
+  { type: "boolean", skipIfAlreadyFound: true },
+);
+ptn.addHandler("zhEpisodeCount", /全\s*(\d{1,4})\s*集/, { type: "integer" });
+ptn.addHandler(
+  "siteWatermark",
+  /\[[^\]]*(?:影视|www\.|\.com\b|\.co\b|\.net\b|\.cc\b|\.org\b)[^\]]*\]/i,
+  { skipIfAlreadyFound: true },
+);
 
 export interface MediaFileNameParse {
   /** 归一化集号 SxxExx；整包（全N集）与电影为 null */
@@ -31,6 +59,8 @@ export interface MediaFileNameParse {
   title: string | null;
   /** 集号最终由哪一层提供（排障用） */
   parser: "anitomy" | "ptn" | "chinese" | "none";
+  /** 是否识别出中文字幕/双语/简繁标签（由 PTN addHandler 统一提取） */
+  hasChineseSub?: boolean;
 }
 
 // anitomy 的 Parser 实例带结果缓存，复用避免重复解析同名文件。
@@ -112,7 +142,7 @@ function bareEpisodeNumber(name: string): number | null {
 export function parseMediaFileName(fileName: string): MediaFileNameParse {
   const name = fileName.trim();
   const anime = name ? anitomy.parse(name) : undefined;
-  const torrent = name ? parseTorrentTitle(name) : undefined;
+  const torrent = name ? (ptn.parse(name) as ExtendedPtnResult) : undefined;
   const chinese = parseChineseLayer(name);
 
   // ---- 季 ----
@@ -167,7 +197,7 @@ export function parseMediaFileName(fileName: string): MediaFileNameParse {
     episodeCode,
     season: effectiveSeason,
     episode,
-    episodeCount: chinese.episodeCount,
+    episodeCount: chinese.episodeCount ?? torrent?.zhEpisodeCount ?? null,
     isFinale: chinese.isFinale,
     resolution,
     quality,
@@ -175,5 +205,6 @@ export function parseMediaFileName(fileName: string): MediaFileNameParse {
     year,
     title: title ?? null,
     parser,
+    ...(torrent?.zhSubtitle ? { hasChineseSub: true } : {}),
   };
 }
