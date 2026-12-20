@@ -4,7 +4,7 @@ import { Check, LoaderCircle, Trash2 } from "lucide-react";
 import { useState, useTransition } from "react";
 import { useRouter } from "../../../lib/use-router";
 import { clearHaisouConfigAction, saveHaisouConfigAction } from "../../../app/actions/settings-system-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../../acquisition/core/run-action";
 
 /**
  * 海搜 API Key。和 Prowlarr 那个表单同构：密码输入框、留空不改、

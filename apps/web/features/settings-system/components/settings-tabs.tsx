@@ -10,7 +10,7 @@ import {
   type ObservedSettingsTabId,
   type SettingsTabId,
   type SettingsTabVisibility,
-} from "../../../lib/settings-tabs-model";
+} from "../core/settings-tabs-model";
 
 /** 「内容为空即隐藏」的受观察 tab？（narrowing 供 ref map / 可见性查表用） */
 function isObserved(tab: SettingsTabId): tab is ObservedSettingsTabId {

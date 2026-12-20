@@ -138,9 +138,9 @@ import {
   resolveTitleResearchOptions,
   TMDB_API_KEY_SETTING_KEY,
 } from "../../../lib/runtime/settings-readers";
-import { isDemoMode } from "../../../lib/demo-mode";
+import { isDemoMode } from "../../settings-system/core/demo-mode";
 import { isAgentMemoryEnabled } from "../../../lib/agent-memory-server";
-import { isUpdateHoldActive, whileInFlight } from "../../../lib/update-hold";
+import { isUpdateHoldActive, whileInFlight } from "../../settings-system/core/update-hold";
 import { resolveIsDesktop } from "../../../lib/desktop-flag";
 import { isLiveSearch } from "../../../lib/search-provider";
 import {

@@ -4,7 +4,7 @@ import { PUT as updateUser } from "./[id]/route";
 import { NextRequest } from "next/server";
 import { ROLE_LEVELS } from "@media-track/shared";
 
-vi.mock("../../../../lib/demo-mode", () => ({
+vi.mock("../../../../features/settings-system/core/demo-mode", () => ({
   isDemoMode: () => false,
 }));
 

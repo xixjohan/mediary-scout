@@ -26,7 +26,7 @@ const state = {
   store: { value: null as string | null, calls: [] as string[], failNextSet: false },
 };
 
-vi.mock("../../../../lib/demo-mode", () => ({ isDemoMode: () => state.demo }));
+vi.mock("../../../../features/settings-system/core/demo-mode", () => ({ isDemoMode: () => state.demo }));
 
 // 设置域路由现在按权限点（system:settings）开门（此前只有登录链）。
 // 测试账号是站长语义，权限判定放行，其余断言与既有行为一致。
@@ -93,7 +93,7 @@ vi.mock("../../../../lib/workflow-runtime", () => ({  // S5.7：auth-chain 通�
 }));
 
 import { GET, POST, DELETE } from "./route";
-import { parseBearerToken } from "../../../../lib/bearer-scheme";
+import { parseBearerToken } from "../../../../features/auth/core/bearer-scheme";
 
 function req(method: string, headers?: Record<string, string>, body?: unknown): NextRequest {
   return new NextRequest("http://localhost/api/settings/api-key", {

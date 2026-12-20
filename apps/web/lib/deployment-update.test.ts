@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeCommit, shortCommit } from "./deployment-update";
+import { normalizeCommit, shortCommit } from "../features/settings-system/core/deployment-update";
 
 const CURRENT = "1111111111111111111111111111111111111111";
 

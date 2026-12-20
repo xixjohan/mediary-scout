@@ -4,7 +4,7 @@ import { decidePageAccess, resolvePageAccess } from "../../lib/page-permission-g
 import { resolveVisibilityFromPermissions } from "../../features/auth/core/nav-visibility";
 import { PageAccessDenied } from "../../features/auth/components/page-access-denied";
 import { ClientLoginRedirect } from "../../features/auth/components/client-login-redirect";
-import { driveConnectionBadge } from "../../lib/settings-badge";
+import { driveConnectionBadge } from "../../features/settings-system/core/settings-badge";
 import { maskProviderUid } from "../../lib/mask-provider-uid";
 import { connection } from "next/server";
 import { Bell, Bot, Cable, CalendarClock, Clapperboard, ExternalLink, Gauge, Languages, Radio, ShieldCheck, Subtitles, TriangleAlert, Users } from "lucide-react";
@@ -34,7 +34,7 @@ import {
   memoryStatsForUi,
   toMemoryItem,
 } from "../../lib/agent-memory-server";
-import { assrtPills, haisouPills, isEnvBackedValue, jevPills, llmPills, pansouPills, prowlarrPills, tmdbPills } from "../../lib/service-status";
+import { assrtPills, haisouPills, isEnvBackedValue, jevPills, llmPills, pansouPills, prowlarrPills, tmdbPills } from "../../features/settings-system/core/service-status";
 import { PanSouConfigForm } from "../../features/settings-system/components/pansou-config-form";
 import { DailySweepForm } from "../../features/settings-system/components/daily-sweep-form";
 import { PatrolConcurrencyForm } from "../../features/settings-system/components/patrol-concurrency-form";
@@ -101,9 +101,9 @@ import {
   PANSOU_USERNAME_SETTING_KEY,
   PANSOU_PASSWORD_SETTING_KEY,
   PANSOU_TOKEN_SETTING_KEY,
-} from "../../lib/pansou-chain";
+} from "../../features/acquisition/core/pansou-chain";
 import { brandSupportsProwlarr, DEFAULT_ACCOUNT_ID, brandsSupportingProwlarr, brandsSupportingSubtitleDirectLink, FREE_LLM_PRESET, getStorageBrand, isFreeLlmPreset, isRegisteredStorageProvider } from "@media-track/workflow";
-import { isDemoMode } from "../../lib/demo-mode";
+import { isDemoMode } from "../../features/settings-system/core/demo-mode";
 import type { NavVisibility } from "../../features/auth/core/nav-visibility";
 
 function SettingsPageInner({

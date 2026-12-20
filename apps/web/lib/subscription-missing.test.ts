@@ -12,7 +12,7 @@ import {
   type MetadataStatus,
   type TrackedSeason,
 } from "@media-track/workflow";
-import { missingAiredEpisodeCodes } from "./subscription-missing";
+import { missingAiredEpisodeCodes } from "../features/acquisition/core/subscription-missing";
 
 /** 本文件在 apps/web/lib/ 下，而消费方路径（app/api/...、lib/...）相对 apps/web/。 */
 const WEB_ROOT = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");

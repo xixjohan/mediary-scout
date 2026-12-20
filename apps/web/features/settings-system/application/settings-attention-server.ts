@@ -5,7 +5,7 @@ import {
   resolveWorkspaceFromParam,
   type WorkflowRepository,
 } from "@media-track/workflow";
-import { isDemoMode } from "../../../lib/demo-mode";
+import { isDemoMode } from "../core/demo-mode";
 import { loadUpdateView } from "../../../lib/update-view-server";
 import {
   ATTENTION_DISMISSED_KEY,

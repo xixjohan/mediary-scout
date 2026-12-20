@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requirePermission } from "../../../../../../lib/auth-chain";
 import { getWorkflowRepository, getTmdbAccesses } from "../../../../../../lib/workflow-runtime";
 import { TmdbSearchProvider } from "@media-track/workflow";
-import { isDemoMode } from "../../../../../../lib/demo-mode";
+import { isDemoMode } from "../../../../../../features/settings-system/core/demo-mode";
 
 interface RouteParams {
   params: Promise<{ itemId: string }>;

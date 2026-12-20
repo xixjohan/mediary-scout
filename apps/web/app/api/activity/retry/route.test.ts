@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-vi.mock("../../../../lib/demo-mode", () => ({ isDemoMode: vi.fn(() => false) }));
+vi.mock("../../../../features/settings-system/core/demo-mode", () => ({ isDemoMode: vi.fn(() => false) }));
 
 const retryFailedWorkflowRun = vi.fn();
 const getWorkflowRunSnapshot = vi.fn();
@@ -41,10 +41,10 @@ vi.mock("../../../../lib/workflow-runtime", () => ({  // S5.7：auth-chain 通�
     },
 }));
 
-import { isDemoMode } from "../../../../lib/demo-mode";
+import { isDemoMode } from "../../../../features/settings-system/core/demo-mode";
 import { POST } from "./route";
 import { verifyToken } from "@media-track/shared";
-import { parseBearerToken } from "../../../../lib/bearer-scheme";
+import { parseBearerToken } from "../../../../features/auth/core/bearer-scheme";
 
 function post(body: unknown) {
   return POST(

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-vi.mock("../../../../lib/demo-mode", () => ({ isDemoMode: () => false }));
+vi.mock("../../../../features/settings-system/core/demo-mode", () => ({ isDemoMode: () => false }));
 vi.mock("../../../../lib/workflow-runtime", async () => {
   const actual = await vi.importActual<typeof import("../../../../lib/workflow-runtime")>(
     "../../../../lib/workflow-runtime",

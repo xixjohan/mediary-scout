@@ -11,7 +11,7 @@ vi.mock("../../../../lib/updater-client", () => ({
 }));
 
 const hasActiveWorkflowRuns = vi.fn();
-vi.mock("../../../../lib/has-active-workflow-runs", () => ({
+vi.mock("../../../../features/acquisition/core/has-active-workflow-runs", () => ({
   hasActiveWorkflowRuns: (...args: unknown[]) => hasActiveWorkflowRuns(...args),
 }));
 
@@ -23,7 +23,7 @@ vi.mock("../../../../lib/workflow-runtime", () => ({  // S5.7：auth-chain 通�
   getWorkflowRepository: () => repository,
 }));
 
-import { clearUpdateHold, setUpdateHold, whileInFlight } from "../../../../lib/update-hold";
+import { clearUpdateHold, setUpdateHold, whileInFlight } from "../../../../features/settings-system/core/update-hold";
 import { GET } from "./route";
 
 describe("GET /api/update/busy", () => {

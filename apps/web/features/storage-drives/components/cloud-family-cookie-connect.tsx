@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { Check, ExternalLink, LoaderCircle } from "lucide-react";
 import { useRouter } from "../../../lib/use-router";
 import { connectQuarkAction, connectUcAction } from "../../../app/actions/storage-drives-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../../acquisition/core/run-action";
 
 /** Per-brand copy and wiring for the 阿里云盘族 cookie fallback. The two brands
  *  speak one protocol and expose identical cookie key names, so the ONLY things

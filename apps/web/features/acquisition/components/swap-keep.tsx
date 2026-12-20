@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import { swapBadgeLabel } from "../../../lib/user-message-state";
+import { swapBadgeLabel } from "../../assistant/core/user-message-state";
 
 /**
  * 「不换了」 is saved at once and can be undone for six seconds (components/user-message-thread.tsx,

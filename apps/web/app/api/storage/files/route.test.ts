@@ -41,7 +41,7 @@ vi.mock("../../../../lib/media-scope", () => ({
   getScopedStorageCredentials: async () => null,
 }));
 
-vi.mock("../../../../lib/demo-mode", () => ({
+vi.mock("../../../../features/settings-system/core/demo-mode", () => ({
   isDemoMode: vi.fn(() => false),
 }));
 

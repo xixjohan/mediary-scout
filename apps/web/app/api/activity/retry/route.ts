@@ -1,8 +1,8 @@
-import { isDemoMode } from "../../../../lib/demo-mode";
+import { isDemoMode } from "../../../../features/settings-system/core/demo-mode";
 import { NextResponse, type NextRequest } from "next/server";
 import { getCurrentAccountId, getWorkflowRepository } from "../../../../lib/workflow-runtime";
 import { isQueueClaimableKind } from "@media-track/workflow";
-import type { RetryRefusalReason } from "../../../../lib/activity-view";
+import type { RetryRefusalReason } from "../../../../features/activity/core/activity-view";
 import { requirePermission } from "../../../../lib/auth-chain";
 import { triggerManualSubscriptionSearch } from "../../../../features/acquisition/application/manual-subscription-search-service";
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { StorageOwnedByOtherAccountError } from "../../../../../lib/workflow-runtime";
 
-vi.mock("../../../../../lib/demo-mode", () => ({ isDemoMode: () => false }));
+vi.mock("../../../../../features/settings-system/core/demo-mode", () => ({ isDemoMode: () => false }));
 vi.mock("../../../../../lib/workflow-runtime", async () => {
   const actual = await vi.importActual<typeof import("../../../../../lib/workflow-runtime")>(
     "../../../../../lib/workflow-runtime",

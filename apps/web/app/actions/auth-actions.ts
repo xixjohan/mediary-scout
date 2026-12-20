@@ -1,6 +1,6 @@
 "use server";
 
-import { assertNotDemo } from "../../lib/demo-mode";
+import { assertNotDemo } from "../../features/settings-system/core/demo-mode";
 import type { ConnectLoginActionResult, TestRemoteAccessResult } from "../../features/auth/contracts/auth-tokens";
 
 /** Self-service password change (multi-user). Verifies the current password,
@@ -35,7 +35,7 @@ export async function resetUserPasswordAction(
  */
 export async function requestConnectLoginAction(email: string): Promise<ConnectLoginActionResult> {
   assertNotDemo();
-  const { requestConnectLogin } = await import("../../lib/remote-access");
+  const { requestConnectLogin } = await import("../../features/settings-system/core/remote-access");
   return await requestConnectLogin(email);
 }
 
@@ -60,7 +60,7 @@ export async function testRemoteAccessConnectionAction(): Promise<TestRemoteAcce
   // demo gate:与其它 settings action 一致(Copilot round 1)。
   // demo 站没有真实隧道,探测只会做无意义的跨网请求。
   assertNotDemo();
-  const { resolveInstanceConnectHostname } = await import("../../lib/remote-access");
+  const { resolveInstanceConnectHostname } = await import("../../features/settings-system/core/remote-access");
   const hostname = await resolveInstanceConnectHostname();
   if (hostname === null) {
     return { ok: false, detail: "no_hostname" };

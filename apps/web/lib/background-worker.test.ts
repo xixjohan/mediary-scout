@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QueueClaimOptions } from "@media-track/workflow";
-import { clearUpdateHold, inFlightCount, setUpdateHold } from "./update-hold";
+import { clearUpdateHold, inFlightCount, setUpdateHold } from "../features/settings-system/core/update-hold";
 import {
   drainQueueOnce,
   startBackgroundWorker,

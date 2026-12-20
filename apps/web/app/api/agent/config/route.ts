@@ -1,7 +1,7 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
 import { agentApiGuard } from "../../../../lib/agent-api/guard";
 import { readAgentConfig, writeAgentConfig, type AgentConfigWriteInput } from "../../../../lib/agent-api/config-io";
-import { assertNotDemoFromEnv } from "../../../../lib/demo-mode";
+import { assertNotDemoFromEnv } from "../../../../features/settings-system/core/demo-mode";
 import { getOwnerAccountId } from "../../../../lib/agent-api/owner";
 
 export async function GET(request: NextRequest) {

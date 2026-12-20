@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { tunnelIdFromToken } from "./connect-tunnel";
+import { tunnelIdFromToken } from "../features/settings-system/core/connect-tunnel";
 
 const ID = "6f5a3c2e-1b4d-4e8f-9a0b-1c2d3e4f5a6b";
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64");

@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import type { DemoAcquisitionEntry } from "../../../lib/demo-session";
 import type { TitleHubSeason } from "../../../lib/title-hub";
-import { seasonBadgeState } from "../../../lib/title-aggregate";
+import { seasonBadgeState } from "../../catalog/core/title-aggregate";
 import { SeasonDetails } from "../../catalog/components/season-details";
 import { ManualSubscriptionSearchButton, RequestSeasonButton } from "../../catalog/components/title-action-buttons";
 import { SwapEpisodeCell } from "./swap-keep";

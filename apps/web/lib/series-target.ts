@@ -8,7 +8,7 @@ import {
 } from "@media-track/workflow";
 import { isLiveSearch } from "./search-provider";
 import { findDemoCandidateByTmdbId } from "./demo-candidates";
-import { createTtlMemo } from "./series-target-memo";
+import { createTtlMemo } from "../features/catalog/core/series-target-memo";
 import { getDurableJsonCache } from "./durable-cache";
 import {
   getAccountScopedSettings,

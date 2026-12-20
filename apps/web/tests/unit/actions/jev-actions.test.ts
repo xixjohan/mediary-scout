@@ -28,7 +28,7 @@ describe("Jev settings actions", () => {
   let rt: typeof import("../../../lib/workflow-runtime");
   // Imported AFTER vi.resetModules() so the class identity matches the one the
   // freshly-loaded actions module throws (a statically imported copy would not).
-  let demo: typeof import("../../../lib/demo-mode");
+  let demo: typeof import("../../../features/settings-system/core/demo-mode");
 
   beforeEach(async () => {
     delete process.env.MEDIA_TRACK_DEMO_MODE;
@@ -55,7 +55,7 @@ describe("Jev settings actions", () => {
       return { ...actual, probeJev: probeMock };
     });
     rt = await import("../../../lib/workflow-runtime");
-    demo = await import("../../../lib/demo-mode");
+    demo = await import("../../../features/settings-system/core/demo-mode");
     actions = await import("../../../app/actions");
   });
 

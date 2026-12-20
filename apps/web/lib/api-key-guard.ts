@@ -5,7 +5,7 @@ import {
   verifyToken,
 } from "@media-track/shared";
 import { isMultiUserEnabled } from "./auth-chain";
-import { parseBearerToken } from "./bearer-scheme";
+import { parseBearerToken } from "../features/auth/core/bearer-scheme";
 import {
   DEFAULT_ACCOUNT_ID,
   SESSION_COOKIE_NAME,

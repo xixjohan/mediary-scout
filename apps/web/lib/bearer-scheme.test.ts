@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseBearerToken } from "./bearer-scheme";
+import { parseBearerToken } from "../features/auth/core/bearer-scheme";
 
 /**
  * Bearer 方案的唯一真源。此前这个正则在三处各写一份（proxy 粗筛、真实实现的

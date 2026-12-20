@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { AlertTriangle, CircleAlert, Rocket } from "lucide-react";
-import type { SettingsAttentionItem, AttentionKind } from "../../../lib/settings-attention";
+import type { SettingsAttentionItem, AttentionKind } from "../core/settings-attention";
 import { DismissAttentionButton } from "../../../components/layout/dismiss-attention-button";
 
 /**

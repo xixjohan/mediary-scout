@@ -1,6 +1,6 @@
-import { isDemoMode } from "../../../../lib/demo-mode";
+import { isDemoMode } from "../../../../features/settings-system/core/demo-mode";
 import { NextResponse, type NextRequest } from "next/server";
-import { buildThrottleKey } from "../../../../lib/login-throttle";
+import { buildThrottleKey } from "../../../../features/auth/core/login-throttle";
 import {
   SESSION_COOKIE_NAME,
   isCookieSecure,

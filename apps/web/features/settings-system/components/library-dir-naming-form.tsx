@@ -6,7 +6,7 @@ import {
   saveLibraryDirNamingAction,
   type LibraryDirNamingInput,
 } from "../../../app/actions/settings-runtime-governance-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../../acquisition/core/run-action";
 
 export function LibraryDirNamingForm({ initial }: { initial: LibraryDirNamingInput }) {
   const [isPending, startTransition] = useTransition();

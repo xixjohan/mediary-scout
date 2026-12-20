@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
-import { isDemoMode } from "../lib/demo-mode";
+import { isDemoMode } from "../features/settings-system/core/demo-mode";
 import { AuthProvider } from "../features/auth/components/auth-context";
 
 export const metadata: Metadata = {

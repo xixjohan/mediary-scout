@@ -20,8 +20,8 @@ import {
   type TmdbAccess,
   type WorkflowRepository,
 } from "@media-track/workflow";
-import { isAutoUpdateTime, DEFAULT_AUTO_UPDATE_TIME } from "../auto-update-schedule";
-import { resolveUserPanSouBaseUrl, DEFAULT_PANSOU_BASE_URL as PUBLIC_PANSOU_BASE_URL } from "../pansou-chain";
+import { isAutoUpdateTime, DEFAULT_AUTO_UPDATE_TIME } from "../../features/settings-system/core/auto-update-schedule";
+import { resolveUserPanSouBaseUrl, DEFAULT_PANSOU_BASE_URL as PUBLIC_PANSOU_BASE_URL } from "../../features/acquisition/core/pansou-chain";
 
 // Per-signature model cache (keyed by adapter|baseURL|modelId|apiKey) so multiple
 // accounts with different LLM configs each keep their own built model — a single

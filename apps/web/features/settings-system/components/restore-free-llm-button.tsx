@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "../../../lib/use-router";
 import { LoaderCircle } from "lucide-react";
 import { restoreFreeLlmAction } from "../../../app/actions/settings-system-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../../acquisition/core/run-action";
 
 /**
  * 主模型块标题行右侧的「换回免费模型」（ServiceBlock.headerAction，只在非免费档

@@ -31,7 +31,7 @@ import { getAccountScopedSettings, UpdateInProgressError, isUpdateInProgress } f
 import { getTmdbAccesses, resolveAgentModelConfig } from "../../../lib/runtime/settings-readers";
 import { isLiveSearch } from "../../../lib/search-provider";
 import { findDemoCandidateByTmdbId, findDemoCandidateById } from "../../../lib/demo-candidates";
-import { isUpdateHoldActive, whileInFlight } from "../../../lib/update-hold";
+import { isUpdateHoldActive, whileInFlight } from "../../settings-system/core/update-hold";
 import { type CandidateTrackingRequestResult, type CandidateReserveRequestResult } from "../contracts/acquisition-types";
 import {
   getWorkerStorageExecutor,

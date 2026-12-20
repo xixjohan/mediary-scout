@@ -18,7 +18,7 @@ import { SearchForm } from "../features/catalog/components/search-form";
 import { TrendingRow } from "../features/catalog/components/trending-row";
 import { PaginationBar } from "../components/ui/pagination-bar";
 import { MediaFilterBar, applyCandidateFilters } from "../features/catalog/components/media-filter-bar";
-import { getDoubanRatings, type DoubanRating } from "../lib/douban-rating";
+import { getDoubanRatings, type DoubanRating } from "../features/catalog/core/douban-rating";
 import { GitHubNameplate } from "../components/layout/github-nameplate";
 import type { TrendingKind } from "../lib/trending";
 import { getSearchView } from "../lib/search-page";

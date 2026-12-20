@@ -10,7 +10,7 @@ vi.mock("../../../../lib/updater-client", () => ({
   isUpdaterToken: (...args: unknown[]) => isUpdaterToken(...args),
 }));
 
-import { clearUpdateHold, isUpdateHoldActive, setUpdateHold } from "../../../../lib/update-hold";
+import { clearUpdateHold, isUpdateHoldActive, setUpdateHold } from "../../../../features/settings-system/core/update-hold";
 import { POST } from "./route";
 
 function post(body: string, token = true) {

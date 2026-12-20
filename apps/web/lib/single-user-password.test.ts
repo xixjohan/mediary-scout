@@ -104,7 +104,7 @@ describe("single-user password gate", () => {
     "单用户登录同样受限流保护（连续失败后锁定）",
     async () => {
       const rt = await boot();
-      const { _resetLoginThrottleForTest } = await import("./login-throttle");
+      const { _resetLoginThrottleForTest } = await import("../features/auth/core/login-throttle");
       _resetLoginThrottleForTest();
       await rt.setSingleUserPassword("secret-123");
       for (let i = 0; i < 5; i++) {
@@ -124,7 +124,7 @@ describe("single-user password gate", () => {
       // 曾经的漏洞：限流键含用户名，而单用户登录忽略用户名 ⇒ 每次换个名字
       // 就换一个桶，限流形同虚设，且每次仍要付一次 memory-hard scrypt。
       const rt = await boot();
-      const { _resetLoginThrottleForTest, buildThrottleKey } = await import("./login-throttle");
+      const { _resetLoginThrottleForTest, buildThrottleKey } = await import("../features/auth/core/login-throttle");
       _resetLoginThrottleForTest();
       await rt.setSingleUserPassword("secret-123");
       const headers = new Headers({ "cf-connecting-ip": "9.9.9.9" });
@@ -145,7 +145,7 @@ describe("single-user password gate", () => {
     "库级调用（无显式 throttleKey）在单用户下也共用同一个桶",
     async () => {
       const rt = await boot();
-      const { _resetLoginThrottleForTest } = await import("./login-throttle");
+      const { _resetLoginThrottleForTest } = await import("../features/auth/core/login-throttle");
       _resetLoginThrottleForTest();
       await rt.setSingleUserPassword("secret-123");
       let refused = 0;

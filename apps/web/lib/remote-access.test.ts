@@ -12,7 +12,7 @@ import {
   consoleUrl,
   type RemoteAccessState,
   requestConnectLogin,
-} from "./remote-access";
+} from "../features/settings-system/core/remote-access";
 
 // 只按 key 保存/还原本套件真正会改的两个变量。**不能**整体替换
 // `process.env`：那会换掉对象本体，任何在此之前拿到过旧引用的模块（含先加载的

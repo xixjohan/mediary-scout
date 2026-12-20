@@ -4,8 +4,8 @@ import { useState, useTransition } from "react";
 import { Check, ExternalLink, LoaderCircle, Wand2 } from "lucide-react";
 import { useRouter } from "../../../lib/use-router";
 import { connectGuangYaAction } from "../../../app/actions/storage-drives-actions";
-import { runAction } from "../../../lib/run-action";
-import { extractGuangYaTokens, parseTokenPaste, sanitizeToken } from "../../../lib/guangya-token-paste";
+import { runAction } from "../../acquisition/core/run-action";
+import { extractGuangYaTokens, parseTokenPaste, sanitizeToken } from "../core/guangya-token-paste";
 
 /**
  * 光鸭云盘 token 连接 —— 光鸭用 access_token + refresh_token 鉴权(非 cookie)。

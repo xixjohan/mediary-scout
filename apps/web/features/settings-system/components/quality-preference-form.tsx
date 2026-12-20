@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { Check, LoaderCircle } from "lucide-react";
 import { saveQualityPreferenceAction } from "../../../app/actions/settings-system-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../../acquisition/core/run-action";
 
 const QUALITIES = [
   { key: "any", label: "不限（默认）" },

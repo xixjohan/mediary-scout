@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { Film } from "lucide-react";
 import { importForeignWorkAction, type ForeignWorkImportActionResult } from "../../../app/actions/acquisition-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../core/run-action";
 
 export function ForeignWorkImportForm({
   providerFileIds,

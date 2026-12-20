@@ -27,14 +27,14 @@ import { UntrackButton } from "../../../features/acquisition/components/untrack-
 import { AcquiringStatusTrigger } from "../../../features/acquisition/components/acquiring-status-trigger";
 import { AgentMemoryNotes } from "../../../features/activity/components/agent-memory-panel";
 import { UserMessageThread } from "../../../features/acquisition/components/user-message-thread";
-import { isDemoMode } from "../../../lib/demo-mode";
+import { isDemoMode } from "../../../features/settings-system/core/demo-mode";
 import type { DemoAcquisitionEntry } from "../../../lib/demo-session";
 import { getDetailView, type MovieHubView, type TitleHubSeason, type TitleHubView } from "../../../lib/title-hub";
 import { decidePageAccess, resolvePageAccess } from "../../../lib/page-permission-guard";
 import { PageAccessDenied } from "../../../features/auth/components/page-access-denied";
 import { nextPatrolLabel, readTitleMessages } from "../../../lib/user-message-server";
 import { parseTmdbIdParam, resolveShowPageParams } from "../../../features/catalog/core/show-page-params";
-import { showsMessageCard } from "../../../lib/user-message-state";
+import { showsMessageCard } from "../../../features/assistant/core/user-message-state";
 import {
   beijingDateTime, getActiveWorkspaceScope, getCurrentAccountId, getDailySweepTimes,
   getWorkflowRepository, resolveGlobalWorkspace, isSharedResourceMode, getCurrentAccountSummary,

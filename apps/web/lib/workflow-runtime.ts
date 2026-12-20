@@ -53,7 +53,7 @@ import {
   parseTvCandidateId,
   type MediaIdParseReason,
 } from "@media-track/workflow";
-import { formatNetworkError } from "./http-proxy";
+import { formatNetworkError } from "../features/settings-system/core/http-proxy";
 import { isLiveSearch } from "./search-provider";
 import { isAgentMemoryEnabled } from "./agent-memory-server";
 import {
@@ -195,7 +195,7 @@ import {
   buildPanSouProviderChain,
   getPanSouAuth,
   resolveUserPanSouBaseUrl,
-} from "./pansou-chain";
+} from "../features/acquisition/core/pansou-chain";
 import {
   ASSRT_TOKEN_SETTING_KEY,
   AUTO_UPDATE_ENABLED_SETTING_KEY,
@@ -265,9 +265,9 @@ import {
 } from "./runtime/settings-readers";
 import { findDemoCandidateById, findDemoCandidateByTmdbId } from "./demo-candidates";
 import { seedDemoWorkflowRepository } from "./demo-workflow";
-import { isDemoMode } from "./demo-mode";
-import { isUpdateHoldActive, whileInFlight } from "./update-hold";
-import { shouldAutoUpdate } from "./auto-update-schedule";
+import { isDemoMode } from "../features/settings-system/core/demo-mode";
+import { isUpdateHoldActive, whileInFlight } from "../features/settings-system/core/update-hold";
+import { shouldAutoUpdate } from "../features/settings-system/core/auto-update-schedule";
 
 /** Checked by the workflow package right before each claim or patrol reservation, not
  *  only at entry: the updater can take the hold while a tick is still setting up. */
@@ -410,7 +410,7 @@ export async function getWorkflowStatusView(
 // ---------------------------------------------------------------------------
 // Acquisition & worker runner facade (delegating to features/acquisition)
 export { resolveIsDesktop } from "./desktop-flag";
-export { DEFAULT_PANSOU_BASE_URL } from "./pansou-chain";
+export { DEFAULT_PANSOU_BASE_URL } from "../features/acquisition/core/pansou-chain";
 export { isSharedResourceMode } from "@media-track/workflow";
 export { runAutoUpdateIfDue } from "../features/settings-system/application/auto-update-service";
 export { runDueStrmTasks } from "../features/strm/application/strm-runner-service";

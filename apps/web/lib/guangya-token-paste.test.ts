@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractGuangYaTokens, parseTokenPaste, sanitizeToken } from "./guangya-token-paste";
+import { extractGuangYaTokens, parseTokenPaste, sanitizeToken } from "../features/storage-drives/core/guangya-token-paste";
 
 // Invisible chars built from codepoints (reviewable + encoding-stable — never
 // embed the literals in source, which is exactly what we strip).

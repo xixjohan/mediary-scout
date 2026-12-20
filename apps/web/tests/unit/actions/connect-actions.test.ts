@@ -15,7 +15,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => state.headers) }));
-vi.mock("../../../lib/demo-mode", () => ({
+vi.mock("../../../features/settings-system/core/demo-mode", () => ({
   assertNotDemo: vi.fn(() => {
     if (state.demo) throw new Error("demo");
   }),
@@ -26,7 +26,7 @@ vi.mock("../../../lib/workflow-runtime", () => ({
   resolveIsDesktop: vi.fn(() => state.desktop),
 }));
 vi.mock("../../../lib/settings-attention-server", () => ({ resolveCurrentIsOwner: vi.fn(async () => state.owner) }));
-vi.mock("../../../lib/remote-access", () => ({
+vi.mock("../../../features/settings-system/core/remote-access", () => ({
   scoutConnectBaseUrl: vi.fn(() => "https://connect.example"),
   instanceEnvFingerprint: vi.fn(() => "env-fp"),
 }));
@@ -76,7 +76,7 @@ import {
   provisionConnectSlug,
   revokeInstanceLink,
 } from "../../../lib/connect-client";
-import { scoutConnectBaseUrl } from "../../../lib/remote-access";
+import { scoutConnectBaseUrl } from "../../../features/settings-system/core/remote-access";
 import { startTunnel } from "../../../lib/updater-client";
 import { getConnectLinkPending, setConnectBinding } from "../../../lib/connect-link-store";
 import {

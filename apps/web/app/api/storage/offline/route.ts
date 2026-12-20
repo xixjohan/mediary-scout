@@ -7,7 +7,7 @@ import {
 import { requirePermission } from "../../../../lib/auth-chain";
 import { getScopedStorageCredentials } from "../../../../lib/media-scope";
 import type { AccountStorageCredentials } from "../../../../features/storage-drives/contracts/storage-types";
-import { isDemoMode } from "../../../../lib/demo-mode";
+import { isDemoMode } from "../../../../features/settings-system/core/demo-mode";
 import {
   guardWriteTarget,
   libraryScopeErrorStatus,

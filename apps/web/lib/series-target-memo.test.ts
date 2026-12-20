@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createTtlMemo } from "./series-target-memo";
+import { createTtlMemo } from "../features/catalog/core/series-target-memo";
 
 describe("createTtlMemo", () => {
   it("reuses a successful load until the success TTL", async () => {

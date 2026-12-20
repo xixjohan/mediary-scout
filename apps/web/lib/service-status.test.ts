@@ -10,7 +10,7 @@ import {
   haisouPills,
   tmdbPills,
   type ServicePill,
-} from "./service-status";
+} from "../features/settings-system/core/service-status";
 
 /** 表驱动：每行一个输入 → 期望的完整胶囊列表（顺序即渲染顺序）。 */
 type Case<F extends (...args: never[]) => ServicePill[]> = {

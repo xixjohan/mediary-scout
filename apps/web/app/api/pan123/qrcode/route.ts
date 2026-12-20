@@ -1,4 +1,4 @@
-import { isDemoMode } from "../../../../lib/demo-mode";
+import { isDemoMode } from "../../../../features/settings-system/core/demo-mode";
 import { NextResponse, type NextRequest } from "next/server";
 import { Pan123QrLoginClient } from "@media-track/workflow";
 import { requirePermission } from "../../../../lib/auth-chain";

@@ -17,9 +17,9 @@ import {
   restoreEpisodesToPendingAction,
   withdrawUserMessageAction,
 } from "../../../app/actions/assistant-actions";
-import { KEEP_SAVE_FAILED, KEEP_UNDO_FAILED, createKeepUndo, type KeepToast } from "../../../lib/keep-undo";
+import { KEEP_SAVE_FAILED, KEEP_UNDO_FAILED, createKeepUndo, type KeepToast } from "../core/keep-undo";
 import { relativeDayLabel } from "../../../lib/relative-day";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../core/run-action";
 import type { MessageRunView, MessageThreadView } from "../../../lib/user-message-server";
 import {
   EDIT_SETTLE_MS,
@@ -48,7 +48,7 @@ import {
   type Exchange,
   type ReplyRow,
   type ThreadMessage,
-} from "../../../lib/user-message-state";
+} from "../../assistant/core/user-message-state";
 import { useSwapKeep } from "./swap-keep";
 import { copyText } from "../../../lib/copy-text";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateTianyiQrSession, validateTianyiRedirectUrl } from "./tianyi-qr-session";
+import { validateTianyiQrSession, validateTianyiRedirectUrl } from "../features/storage-drives/core/tianyi-qr-session";
 
 const base = {
   uuid: "uuid-1",

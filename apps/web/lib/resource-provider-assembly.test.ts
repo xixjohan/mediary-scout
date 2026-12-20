@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const ORIGINAL_ADAPTER = process.env.MEDIA_TRACK_WORKFLOW_ADAPTER;
 
-vi.mock("./demo-mode", () => ({ isDemoMode: () => false }));
+vi.mock("../features/settings-system/core/demo-mode", () => ({ isDemoMode: () => false }));
 
 function createSettingsMock(entries: Record<string, string>) {
   return {

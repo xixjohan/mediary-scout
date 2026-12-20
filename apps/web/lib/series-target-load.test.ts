@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}), { virtual: true });
 import type { PreparedSeriesTarget } from "@media-track/workflow";
 import type { DurableJsonCache } from "@media-track/workflow";
-import { createTtlMemo } from "./series-target-memo";
+import { createTtlMemo } from "../features/catalog/core/series-target-memo";
 import { loadSeriesTargetWithCache } from "./title-hub";
 
 const target = { title: { title: "Ok" }, seasons: [], keyword: "Ok" } as unknown as PreparedSeriesTarget;

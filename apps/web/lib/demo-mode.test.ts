@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isDemoModeFromEnv, assertNotDemoFromEnv, DemoReadOnlyError } from "./demo-mode";
+import { isDemoModeFromEnv, assertNotDemoFromEnv, DemoReadOnlyError } from "../features/settings-system/core/demo-mode";
 
 describe("demo-mode", () => {
   it("isDemoModeFromEnv true only when flag is '1'", () => {

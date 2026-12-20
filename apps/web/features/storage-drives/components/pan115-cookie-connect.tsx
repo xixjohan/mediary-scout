@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { Check, ExternalLink, LoaderCircle } from "lucide-react";
 import { useRouter } from "../../../lib/use-router";
 import { connectPan115CookieAction } from "../../../app/actions/storage-drives-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../../acquisition/core/run-action";
 
 /**
  * 手动 115 Cookie 连接 —— 扫码登录的折叠回退。

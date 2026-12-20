@@ -6,7 +6,7 @@ import {
   PANSOU_PASSWORD_SETTING_KEY,
   PANSOU_TOKEN_SETTING_KEY,
   PANSOU_USERNAME_SETTING_KEY,
-} from "./pansou-chain";
+} from "../features/acquisition/core/pansou-chain";
 import { probePanSou } from "./pansou-probe";
 
 /** 只有 getSetting 的最小仓库面：凭据只从库里读，不走 env（规格 non-goal：

@@ -8,7 +8,7 @@
  * 该文件中的导出必须且只能是 async 函数（gate:server-actions 约束）。
  */
 
-import { assertNotDemo } from "../../lib/demo-mode";
+import { assertNotDemo } from "../../features/settings-system/core/demo-mode";
 import {
   PLAYER_DELIVERY_MODE_SETTING_KEY,
   normalizePlayerDeliveryPreferenceInput,

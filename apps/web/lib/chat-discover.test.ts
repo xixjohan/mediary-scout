@@ -7,7 +7,7 @@ import {
   TV_GENRES,
   resolveGenreId,
   executeDiscoverMedia,
-} from "./chat-discover";
+} from "../features/assistant/core/chat-discover";
 
 describe("chat-discover — 影视发现与防幻觉门禁", () => {
   it("分类 ID 正确映射", () => {

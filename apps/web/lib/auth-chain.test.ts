@@ -54,7 +54,7 @@ import {
   resolveSessionAccountId,
 } from "./workflow-runtime";
 import { requireApiAccount, resolveApiAccount } from "./auth-chain";
-import { parseBearerToken } from "./bearer-scheme";
+import { parseBearerToken } from "../features/auth/core/bearer-scheme";
 
 function request(init: { cookie?: string; authorization?: string; remote?: boolean } = {}): NextRequest {
   const headers: Record<string, string> = {};

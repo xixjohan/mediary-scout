@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import { RequestedBadge } from "./request-state";
 import { useActiveRun } from "../../../lib/use-active-run";
-import { advanceTrickle, initialTrickleState, inlineProgressView } from "../../../lib/inline-progress";
+import { advanceTrickle, initialTrickleState, inlineProgressView } from "../../activity/core/inline-progress";
 
 /**
  * Smoothly trickle the displayed bar forward between server updates. Server progress

@@ -8,7 +8,7 @@ import {
   pollPan115OAuthAction,
   connectPan115OpenOAuthAction,
 } from "../../../app/actions/storage-drives-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../../acquisition/core/run-action";
 
 export function Pan115OpenConnect() {
   const router = useRouter();

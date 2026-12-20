@@ -21,7 +21,7 @@ const state = {
   user: "acct_admin",
 };
 
-vi.mock("../../../../lib/demo-mode", () => ({
+vi.mock("../../../../features/settings-system/core/demo-mode", () => ({
   isDemoMode: () => state.demo,
 }));
 

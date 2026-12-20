@@ -623,7 +623,7 @@ describe("runScheduledType3（per-slot 认领 + 合并补跑）", () => {
 
   it("更新暂停期间：定时和手动巡检都不跑、不认领时间点，暂停结束后照常补跑", async () => {
     const repository = await boot({ daily_sweep_times: TIMES }, "2026-07-09T06:30");
-    const { setUpdateHold, clearUpdateHold } = await import("./update-hold");
+    const { setUpdateHold, clearUpdateHold } = await import("../features/settings-system/core/update-hold");
     setUpdateHold(Date.now(), 60_000);
     try {
       expect(await rt.runScheduledType3()).toEqual({ skipped: "update_in_progress", outcomes: [] });
@@ -641,7 +641,7 @@ describe("runScheduledType3（per-slot 认领 + 合并补跑）", () => {
   it("更新暂停期间：runNextQueuedWorkflow 直接返回 idle，不认领排队任务", async () => {
     const repository = await boot({}, "2026-07-09T06:30");
     const claim = vi.spyOn(repository, "claimNextQueuedWorkflowRun");
-    const { setUpdateHold, clearUpdateHold } = await import("./update-hold");
+    const { setUpdateHold, clearUpdateHold } = await import("../features/settings-system/core/update-hold");
     setUpdateHold(Date.now(), 60_000);
     try {
       expect(await rt.runNextQueuedWorkflow()).toEqual({ status: "idle" });
@@ -657,7 +657,7 @@ describe("runScheduledType3（per-slot 认领 + 合并补跑）", () => {
     const passed = (monitor.mock.calls[0] as unknown as [{ mayStartRun?: () => boolean }])[0].mayStartRun;
     expect(typeof passed).toBe("function");
     expect(passed!()).toBe(true);
-    const { setUpdateHold, clearUpdateHold } = await import("./update-hold");
+    const { setUpdateHold, clearUpdateHold } = await import("../features/settings-system/core/update-hold");
     setUpdateHold(Date.now(), 60_000);
     try {
       expect(passed!()).toBe(false);
@@ -668,7 +668,7 @@ describe("runScheduledType3（per-slot 认领 + 合并补跑）", () => {
 
   it("更新暂停在巡检途中生效：释放本次认领的时间点、不记完成，新版本当天补跑", async () => {
     const repository = await boot({ daily_sweep_times: TIMES }, "2026-07-09T06:30");
-    const { setUpdateHold, clearUpdateHold } = await import("./update-hold");
+    const { setUpdateHold, clearUpdateHold } = await import("../features/settings-system/core/update-hold");
     // The hold is taken after the entry check, while the sweep runs.
     monitor.mockImplementation((async (input: { mayStartRun?: () => boolean }) => {
       setUpdateHold(Date.now(), 60_000);
@@ -702,7 +702,7 @@ describe("runScheduledType3（per-slot 认领 + 合并补跑）", () => {
 
   it("暂停在巡检和清理都查过之后才生效：也释放时间点、不记完成", async () => {
     const repository = await boot({ daily_sweep_times: TIMES }, "2026-07-09T06:30");
-    const { setUpdateHold, clearUpdateHold } = await import("./update-hold");
+    const { setUpdateHold, clearUpdateHold } = await import("../features/settings-system/core/update-hold");
     // No reservation candidates and no shows to clean: neither ever asks mayStartRun.
     janitor.mockImplementation((async () => {
       setUpdateHold(Date.now(), 60_000);
@@ -720,7 +720,7 @@ describe("runScheduledType3（per-slot 认领 + 合并补跑）", () => {
 
   it("巡检整个过程都算「进行中」，更新助手的忙碌检查会等它", async () => {
     await boot({ daily_sweep_times: TIMES }, "2026-07-09T06:30");
-    const { inFlightCount } = await import("./update-hold");
+    const { inFlightCount } = await import("../features/settings-system/core/update-hold");
     let seen = -1;
     janitor.mockImplementation((async () => {
       seen = inFlightCount();
@@ -1148,7 +1148,7 @@ describe("resolveJevJudge (the single go/no-go for wrapping the provider)", () =
 
 describe("importForeignWorkFiles rechecks the update hold inside the in-flight guard", () => {
   it("throws UpdateInProgressError before any storage work when the hold is on", async () => {
-    const { setUpdateHold, clearUpdateHold, inFlightCount } = await import("./update-hold");
+    const { setUpdateHold, clearUpdateHold, inFlightCount } = await import("../features/settings-system/core/update-hold");
     setUpdateHold(Date.now(), 60_000);
     try {
       await expect(
@@ -1216,7 +1216,7 @@ describe("runAutoUpdateIfDue（每日自动更新）", () => {
     delete process.env.MEDIA_TRACK_DESKTOP;
     delete process.env.MEDIA_TRACK_DEMO_MODE;
     if (prevSqlitePath !== undefined) process.env.MEDIA_TRACK_SQLITE_PATH = prevSqlitePath;
-    const { clearUpdateHold } = await import("./update-hold");
+    const { clearUpdateHold } = await import("../features/settings-system/core/update-hold");
     clearUpdateHold();
     vi.resetModules();
   });
@@ -1301,7 +1301,7 @@ describe("runAutoUpdateIfDue（每日自动更新）", () => {
 
   it("does not start while this web process is holding new tasks for an update", async () => {
     await boot(ON, "2026-10-03T04:05");
-    const { setUpdateHold } = await import("./update-hold");
+    const { setUpdateHold } = await import("../features/settings-system/core/update-hold");
     setUpdateHold(Date.now(), 60_000);
     await rt.runAutoUpdateIfDue();
     expect(requestUpdate).not.toHaveBeenCalled();

@@ -5,7 +5,7 @@ import {
   SETTINGS_TABS,
   resolveSettingsTab,
   settingsTabQuery,
-} from "./settings-tabs-model";
+} from "../features/settings-system/core/settings-tabs-model";
 
 describe("resolveSettingsTab", () => {
   it("已知 tab 原样返回", () => {

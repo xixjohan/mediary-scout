@@ -1,8 +1,8 @@
-import { isDemoMode } from "../../../../../lib/demo-mode";
+import { isDemoMode } from "../../../../../features/settings-system/core/demo-mode";
 import { NextResponse, type NextRequest } from "next/server";
 import { completePan115QrLogin, StorageOwnedByOtherAccountError } from "../../../../../lib/workflow-runtime";
 import { requirePermission } from "../../../../../lib/auth-chain";
-import { formatNetworkError } from "../../../../../lib/http-proxy";
+import { formatNetworkError } from "../../../../../features/settings-system/core/http-proxy";
 import { isPan115QrExchangeError } from "@media-track/workflow";
 
 export async function POST(request: NextRequest): Promise<NextResponse> {

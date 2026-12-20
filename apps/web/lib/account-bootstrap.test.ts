@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Account } from "@media-track/workflow";
-import { resolveRegistration, deriveBootstrapState, canManageAccounts } from "./account-bootstrap";
+import { resolveRegistration, deriveBootstrapState, canManageAccounts } from "../features/auth/core/account-bootstrap";
 
 const DEFAULT = "acct_default";
 function acct(over: Partial<Account>): Account {

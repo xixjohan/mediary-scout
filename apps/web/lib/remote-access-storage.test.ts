@@ -16,7 +16,7 @@ import {
   instanceTunnelToken,
   resolveInstanceConnectHostname,
   resolveInstanceTunnelToken,
-} from "./remote-access";
+} from "../features/settings-system/core/remote-access";
 
 const previousToken = process.env.TUNNEL_TOKEN;
 const previousHostname = process.env.MEDIARY_CONNECT_HOSTNAME;

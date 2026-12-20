@@ -1,6 +1,6 @@
 import { connection } from "next/server";
-import { hasActiveWorkflowRuns } from "../../../../lib/has-active-workflow-runs";
-import { inFlightCount, updateHoldStartedAt } from "../../../../lib/update-hold";
+import { hasActiveWorkflowRuns } from "../../../../features/acquisition/core/has-active-workflow-runs";
+import { inFlightCount, updateHoldStartedAt } from "../../../../features/settings-system/core/update-hold";
 import { isUpdaterToken } from "../../../../lib/updater-client";
 import { getWorkflowRepository } from "../../../../lib/workflow-runtime";
 

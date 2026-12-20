@@ -5,7 +5,7 @@ import { Check, LoaderCircle, RotateCcw, ShieldAlert } from "lucide-react";
 import type { AcquisitionFilterPreferences } from "@media-track/workflow";
 import { DEFAULT_FILTER_PREFERENCES } from "@media-track/workflow";
 import { saveAcquisitionFilterPreferencesAction } from "../../../app/actions/settings-system-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../../acquisition/core/run-action";
 
 const ALL_CONTAINERS = [".mkv", ".mp4", ".ts", ".iso", ".mov"] as const;
 

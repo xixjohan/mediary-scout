@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { isDemoModeClient } from "./demo-mode";
+import { isDemoModeClient } from "../features/settings-system/core/demo-mode";
 import {
   DEMO_ACQUIRED_EVENT,
   DEMO_INPROGRESS_EVENT,

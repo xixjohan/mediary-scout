@@ -28,7 +28,7 @@ vi.mock("./runtime/settings-readers", () => ({
 vi.mock("../composition/runtime-container", () => containerMocks);
 vi.mock("./auth-chain", () => ({ isMultiUserEnabled: vi.fn(() => false) }));
 
-vi.mock("./demo-mode", () => ({ isDemoMode: vi.fn(() => false) }));
+vi.mock("../features/settings-system/core/demo-mode", () => ({ isDemoMode: vi.fn(() => false) }));
 vi.mock("./update-view-server", () => ({ loadUpdateView: vi.fn(async () => ({ available: null, current: { label: "v2026.09.28", tag: "v2026.09.28" } })) }));
 vi.mock("./workflow-runtime", () => ({  // S5.7：auth-chain 通道 3 现在 import hasLoginPassword（设了密码后
   // 局域网也要登录），漏了它会在 LAN 无凭据用例上炸。
@@ -50,7 +50,7 @@ vi.mock("./workflow-runtime", () => ({  // S5.7：auth-chain 通道 3 现在 imp
   UNAUTHENTICATED_ACCOUNT_ID: "acct_unauthenticated",
 }));
 
-import { isDemoMode } from "./demo-mode";
+import { isDemoMode } from "../features/settings-system/core/demo-mode";
 import { loadUpdateView } from "./update-view-server";
 import {
   dismissSettingsAttentionItem,

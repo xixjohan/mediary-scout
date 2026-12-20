@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { LoaderCircle } from "lucide-react";
 import { savePatrolConcurrencyAction } from "../../../app/actions/settings-system-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../../acquisition/core/run-action";
 
 /**
  * 同时处理几部作品，巡检和手动获取共用这个数。和时间点 chips 一样即改即存，失败回滚；

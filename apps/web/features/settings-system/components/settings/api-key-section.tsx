@@ -1,6 +1,6 @@
 import { connection } from "next/server";
 import { KeyRound } from "lucide-react";
-import { isDemoMode } from "../../../../lib/demo-mode";
+import { isDemoMode } from "../../core/demo-mode";
 import { resolveCurrentIsOwner } from "../../../../lib/settings-attention-server";
 import { ApiKeyV2Manager } from "../api-key-v2-manager";
 

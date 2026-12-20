@@ -9,8 +9,8 @@ import {
   libraryWallAiring,
   libraryWallState,
   type LibraryWallStateValue,
-} from "./title-aggregate";
-import { missingAiredEpisodeCodes } from "./subscription-missing";
+} from "../features/catalog/core/title-aggregate";
+import { missingAiredEpisodeCodes } from "../features/acquisition/core/subscription-missing";
 import {
   ensureDemoSeeded,
   getActiveWorkspaceScope,

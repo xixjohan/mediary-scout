@@ -9,7 +9,7 @@ import {
   _resetLoginThrottleForTest,
   _bucketCountForTest,
   _setMaxBucketsForTest,
-} from "./login-throttle";
+} from "../features/auth/core/login-throttle";
 
 const K = "owner1|1.2.3.4";
 const T0 = 1_000_000;

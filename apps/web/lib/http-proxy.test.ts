@@ -5,7 +5,7 @@ import {
   configureHttpProxyFromEnv,
   matchesNoProxyCidr,
   resolveMergedNoProxy,
-} from "./http-proxy";
+} from "../features/settings-system/core/http-proxy";
 
 const originalNoProxyEnv = {
   NO_PROXY: process.env.NO_PROXY,

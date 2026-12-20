@@ -10,11 +10,11 @@ import {
   formatLastSeen,
   CONNECT_SITE_URL,
   consoleUrl,
-} from "../../../../lib/remote-access";
+} from "../../core/remote-access";
 import { RemoteAccessTestButton } from "./remote-access-test-button";
 import { ConnectWizard, type ConnectWizardPending } from "./connect-wizard";
 import { connectAccountAction } from "../../../../app/connect-actions";
-import { tunnelIdFromToken } from "../../../../lib/connect-tunnel";
+import { tunnelIdFromToken } from "../../core/connect-tunnel";
 import { getConnectAccountEmail, getConnectInstanceCredential, getConnectLinkPending, getConnectPendingOrder } from "../../../../lib/connect-link-store";
 import { FrpTunnelManagerView } from "../frp-tunnel-manager-view";
 import { accountAdminHref, accountSelfServiceHref } from "../../../auth/core/account-links";

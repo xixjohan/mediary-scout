@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { ActivityActiveRun, ActivityView } from "./activity-view";
-import { findActiveRun } from "./inline-progress";
+import type { ActivityActiveRun, ActivityView } from "../features/activity/core/activity-view";
+import { findActiveRun } from "../features/activity/core/inline-progress";
 
 /**
  * Poll /api/activity for THIS card's active run (by tmdbId [+season]). Returns the

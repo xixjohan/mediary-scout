@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { isDemoMode } from "../../../../../lib/demo-mode";
+import { isDemoMode } from "../../../../../features/settings-system/core/demo-mode";
 import { requirePermission } from "../../../../../lib/auth-chain";
 import { getWorkflowRepository } from "../../../../../lib/workflow-runtime";
 import { ensureStrmTaskConfigRegistry } from "../../../../../composition/runtime-container";

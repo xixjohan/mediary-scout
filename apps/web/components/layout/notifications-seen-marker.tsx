@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { getLastSeen, setLastSeen } from "../../lib/notifications-seen";
+import { getLastSeen, setLastSeen } from "../../features/activity/core/notifications-seen";
 
 /**
  * On the 通知 page: tag cards newer than the last-seen watermark with NEW (this

@@ -1,5 +1,5 @@
 ﻿﻿﻿﻿﻿import type { QueueClaimOptions } from "@media-track/workflow";
-import { isUpdateHoldActive, whileInFlight } from "./update-hold";
+import { isUpdateHoldActive, whileInFlight } from "../features/settings-system/core/update-hold";
 
 /**
  * In-process queue drainer.

@@ -21,7 +21,7 @@ export async function registerNodeInstrumentation(): Promise<void> {
   // docker-compose still couldn't reach api.themoviedb.org directly (#68).
   // Install the env-driven dispatcher FIRST (before any outbound fetch) so TMDB /
   // PanSou / Prowlarr calls honor the proxy. No proxy env → installs nothing.
-  const { configureHttpProxyFromEnv } = await import("./lib/http-proxy");
+  const { configureHttpProxyFromEnv } = await import("./features/settings-system/core/http-proxy");
   const proxy = configureHttpProxyFromEnv();
   if (proxy.enabled) {
     console.log(`[instrumentation] outbound proxy enabled via env (${proxy.proxyDisplay})`);

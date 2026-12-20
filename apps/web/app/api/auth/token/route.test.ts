@@ -26,7 +26,7 @@ afterEach(() => {
 // 限流桶是模块级 Map：不清的话，本文件每个用例都吃前序用例烧出的失败计数，
 // 单独跑（-t 过滤）与全量跑看到的行为不一致（逐维核查实证过一轮）。
 // 每个用例都从空桶开始，文件内顺序无关。
-const { _resetLoginThrottleForTest } = await import("../../../../lib/login-throttle.js");
+const { _resetLoginThrottleForTest } = await import("../../../../features/auth/core/login-throttle");
 beforeEach(() => {
   _resetLoginThrottleForTest();
 });

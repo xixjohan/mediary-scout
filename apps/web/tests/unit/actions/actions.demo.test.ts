@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeAll, beforeEach, afterEach } from "vitest";
-import { DemoReadOnlyError } from "../../../lib/demo-mode";
+import { DemoReadOnlyError } from "../../../features/settings-system/core/demo-mode";
 
 // Defense-in-depth: even if the UI is bypassed, side-effectful server actions must
 // reject in demo mode. Smoke-checks the gate is wired (one representative action).

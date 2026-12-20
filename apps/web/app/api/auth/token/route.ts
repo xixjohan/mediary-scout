@@ -1,11 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { isDemoMode } from "../../../../lib/demo-mode";
+import { isDemoMode } from "../../../../features/settings-system/core/demo-mode";
 import {
   buildThrottleKey,
   checkLoginAllowed,
   recordLoginFailure,
   recordLoginSuccess,
-} from "../../../../lib/login-throttle";
+} from "../../../../features/auth/core/login-throttle";
 import {
   isMultiUserEnabled,
   getJwtSecret,

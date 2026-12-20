@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { normalizeCommit } from "./deployment-update";
+import { normalizeCommit } from "../features/settings-system/core/deployment-update";
 
 let cachedCommit: string | null | undefined = undefined;
 

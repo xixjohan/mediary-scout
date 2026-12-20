@@ -1,5 +1,5 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
-import { getActivityView } from "../../../lib/activity-view";
+import { getActivityView } from "../../../features/activity/core/activity-view";
 import {
   ensureDemoSeeded,
   getWorkflowRepository,

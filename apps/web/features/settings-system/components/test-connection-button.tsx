@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { testStorageConnectionAction } from "../../../app/actions/storage-drives-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../../acquisition/core/run-action";
 
 /** Per-drive "测试连接" button (settings). Probes the cookie; a dead one freezes
  *  the drive server-side, and the result message tells the user to re-bind. */

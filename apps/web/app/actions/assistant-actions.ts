@@ -1,6 +1,6 @@
 "use server";
 
-import { assertNotDemo } from "../../lib/demo-mode";
+import { assertNotDemo } from "../../features/settings-system/core/demo-mode";
 import type { PushSettingsActionResult } from "./settings-system-actions";
 import { acquireLlmNotConfigured } from "./acquisition-actions";
 import type { ProcessMessagesNowStatus } from "../../features/assistant/contracts/assistant-types";
@@ -173,7 +173,7 @@ export async function keepEpisodesAsIsAction(
     }
     const { keepMustWait } = await import("../../lib/user-message-server");
     if (await keepMustWait({ repo, scope, work })) {
-      const { KEEP_BUSY_HINT } = await import("../../lib/user-message-state");
+      const { KEEP_BUSY_HINT } = await import("../../features/assistant/core/user-message-state");
       return { success: false, message: KEEP_BUSY_HINT };
     }
     await repo.removePendingReplacements({ ...work, episodes });

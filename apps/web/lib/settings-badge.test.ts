@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { driveConnectionBadge } from "./settings-badge";
+import { driveConnectionBadge } from "../features/settings-system/core/settings-badge";
 
 // Issue #93: the 网盘连接 section header badge read ONLY the 115 status, so a
 // user whose only drive is 光鸭/夸克 saw a permanent misleading 未连接 while the

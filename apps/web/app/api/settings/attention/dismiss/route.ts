@@ -1,6 +1,6 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
-import { isDemoMode } from "../../../../../lib/demo-mode";
-import { isAttentionItemId } from "../../../../../lib/settings-attention";
+import { isDemoMode } from "../../../../../features/settings-system/core/demo-mode";
+import { isAttentionItemId } from "../../../../../features/settings-system/core/settings-attention";
 import { dismissSettingsAttentionItem } from "../../../../../lib/settings-attention-server";
 import { requirePermission } from "../../../../../lib/auth-chain";
 

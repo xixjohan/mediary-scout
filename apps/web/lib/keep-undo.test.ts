@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createKeepUndo, type KeepToast, type KeepUndoDeps } from "./keep-undo";
-import type { PendingRow } from "./user-message-state";
+import { createKeepUndo, type KeepToast, type KeepUndoDeps } from "../features/acquisition/core/keep-undo";
+import type { PendingRow } from "../features/assistant/core/user-message-state";
 
 const E24: PendingRow = { episode: "S01E24", messageId: "msg_a", requestedAt: "2026-09-27T06:31:00.000Z" };
 const E13: PendingRow = { episode: "S01E13", messageId: "msg_b", requestedAt: "2026-09-26T06:31:00.000Z" };

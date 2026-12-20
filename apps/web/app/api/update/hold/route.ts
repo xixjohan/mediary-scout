@@ -1,5 +1,5 @@
 import { connection } from "next/server";
-import { clearUpdateHold, setUpdateHold } from "../../../../lib/update-hold";
+import { clearUpdateHold, setUpdateHold } from "../../../../features/settings-system/core/update-hold";
 import { isUpdaterToken } from "../../../../lib/updater-client";
 
 /** Called by the updater right before it swaps the web container: `{"hold": true}` stops

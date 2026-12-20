@@ -5,7 +5,7 @@ import {
   isAttentionItemId,
   parseAttentionTimeMap,
   summarizeSettingsAttention,
-} from "./settings-attention";
+} from "../features/settings-system/core/settings-attention";
 
 const brandLabel = (provider: string) =>
   ({ pan115: "115网盘", quark: "夸克网盘", guangya: "光鸭云盘" }[provider] ?? provider);

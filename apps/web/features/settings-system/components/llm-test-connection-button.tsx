@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { testLlmConnectionAction } from "../../../app/actions/settings-system-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../../acquisition/core/run-action";
 
 /**
  * 验证已保存的模型设置及两轮工具调用。先保存，再测试。

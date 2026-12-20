@@ -7,7 +7,7 @@ import {
   DEFAULT_PANSOU_BASE_URL,
   resolvePanSouBaseUrlSource,
   resolveUserPanSouBaseUrl,
-} from "./pansou-chain";
+} from "../features/acquisition/core/pansou-chain";
 
 const healthySnapshot = {
   id: "s1",

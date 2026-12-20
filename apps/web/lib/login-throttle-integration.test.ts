@@ -39,7 +39,7 @@ afterEach(() => {
 
 describe("loginAccount throttling (integration)", () => {
   beforeEach(async () => {
-    const { _resetLoginThrottleForTest } = await import("./login-throttle");
+    const { _resetLoginThrottleForTest } = await import("../features/auth/core/login-throttle");
     _resetLoginThrottleForTest();
   });
 
@@ -80,7 +80,7 @@ describe("loginAccount throttling (integration)", () => {
       expect(other.ok).toBe(false);
       if (!other.ok) expect(other.error).toContain("用户名或密码不正确");
 
-      const { _resetLoginThrottleForTest } = await import("./login-throttle");
+      const { _resetLoginThrottleForTest } = await import("../features/auth/core/login-throttle");
       _resetLoginThrottleForTest();
       const ok = await rt.loginAccount("owner1", "password-123");
       expect(ok.ok).toBe(true);
@@ -134,7 +134,7 @@ describe("loginAccount throttling (integration)", () => {
     async () => {
       const rt = await boot();
       await rt.registerAccount("owner1", "password-123");
-      const { checkLoginAllowed, normalizeThrottleKey } = await import("./login-throttle");
+      const { checkLoginAllowed, normalizeThrottleKey } = await import("../features/auth/core/login-throttle");
 
       // 先攒 4 次失败（还差 1 次就锁定）
       for (let i = 0; i < 4; i++) await rt.loginAccount("owner1", "wrong-password");

@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { Check, ExternalLink, LoaderCircle } from "lucide-react";
 import { useRouter } from "../../../lib/use-router";
 import { connectTianyiSsonAction } from "../../../app/actions/storage-drives-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../../acquisition/core/run-action";
 
 /**
  * 天翼手动 SSON 连接 —— 扫码登录(TianyiQrConnect)的折叠回退。用户从 cloud.189.cn

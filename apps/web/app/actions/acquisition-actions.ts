@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { queueCandidateSeries, queueCandidateTracking, reserveCandidate } from "../../lib/workflow-runtime";
-import { assertNotDemo } from "../../lib/demo-mode";
+import { assertNotDemo } from "../../features/settings-system/core/demo-mode";
 
 /**
  * Acquire-time LLM pre-check (issue #52) — NARROWED with the shipped free preset:

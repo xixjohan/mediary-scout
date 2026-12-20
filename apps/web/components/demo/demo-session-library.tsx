@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, LoaderCircle } from "lucide-react";
-import { isDemoModeClient } from "../../lib/demo-mode";
+import { isDemoModeClient } from "../../features/settings-system/core/demo-mode";
 import { demoInProgressLibraryCards } from "../../lib/demo-session";
 import { useDemoAcquisitions, useDemoInProgress } from "../../lib/use-demo-session";
 

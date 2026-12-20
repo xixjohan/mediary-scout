@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { assertNotDemo } from "../../lib/demo-mode";
+import { assertNotDemo } from "../../features/settings-system/core/demo-mode";
 import type { AcquisitionFilterPreferences, AcquisitionEpisodePolicies } from "@media-track/workflow";
 
 export interface PushSettingsActionResult {

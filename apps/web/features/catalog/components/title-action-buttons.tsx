@@ -11,10 +11,10 @@ import {
   type ManualSubscriptionSearchActionResult,
   type RequestTrackingActionResult,
 } from "../../../app/actions/acquisition-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../../acquisition/core/run-action";
 import { useAcquisitionLock } from "../../acquisition/components/acquisition-lock";
 import { AcquireResultNotice, isLockedResult } from "../../acquisition/components/request-state";
-import { isDemoModeClient } from "../../../lib/demo-mode";
+import { isDemoModeClient } from "../../settings-system/core/demo-mode";
 import { DemoAcquirePlayback } from "../../acquisition/components/demo-acquire-playback";
 import type { DemoAcquisitionEntry } from "../../../lib/demo-session";
 import { useDemoAcquiredTmdbIds } from "../../../lib/use-demo-session";

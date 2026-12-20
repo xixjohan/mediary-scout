@@ -5,7 +5,7 @@ import {
   getActiveWorkspaceScope,
   getAccountScopedSettings,
 } from "../../../lib/workflow-runtime";
-import { getActivityView } from "../../../lib/activity-view";
+import { getActivityView } from "../../activity/core/activity-view";
 import { executeDiscoverMedia } from "../core/chat-discover";
 
 /**

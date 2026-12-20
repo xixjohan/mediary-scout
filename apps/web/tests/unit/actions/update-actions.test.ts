@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../../../lib/demo-mode", () => ({ isDemoMode: vi.fn(() => false) }));
+vi.mock("../../../features/settings-system/core/demo-mode", () => ({ isDemoMode: vi.fn(() => false) }));
 vi.mock("../../../lib/settings-attention-server", () => ({ resolveCurrentIsOwner: vi.fn(async () => true) }));
 vi.mock("../../../lib/update-view-server", () => ({ loadUpdateView: vi.fn() }));
 vi.mock("../../../lib/updater-client", () => ({ requestUpdate: vi.fn() }));
@@ -24,7 +24,7 @@ vi.mock("../../../lib/workflow-runtime", () => ({  // S5.7：auth-chain 通道 3
   }),
 }));
 
-import { isDemoMode } from "../../../lib/demo-mode";
+import { isDemoMode } from "../../../features/settings-system/core/demo-mode";
 import { invalidateReleaseFeedCache } from "../../../lib/release-feed-server";
 import { resolveCurrentIsOwner } from "../../../lib/settings-attention-server";
 import { loadUpdateView } from "../../../lib/update-view-server";

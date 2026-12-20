@@ -8,10 +8,10 @@ import {
   requestSeasonAction,
   type RequestTrackingActionResult,
 } from "../../../app/actions/acquisition-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../core/run-action";
 import { AcquireResultNotice, isLockedResult } from "./request-state";
 import { AcquireProgressBadge } from "./acquire-progress-badge";
-import { isDemoModeClient } from "../../../lib/demo-mode";
+import { isDemoModeClient } from "../../settings-system/core/demo-mode";
 import { DemoAcquirePlayback } from "./demo-acquire-playback";
 import type { DemoAcquisitionEntry } from "../../../lib/demo-session";
 import { useDemoAcquiredTmdbIds } from "../../../lib/use-demo-session";

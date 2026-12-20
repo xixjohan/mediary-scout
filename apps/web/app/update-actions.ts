@@ -1,7 +1,7 @@
 "use server";
 
-import { isDemoMode } from "../lib/demo-mode";
-import { isAutoUpdateTime } from "../lib/auto-update-schedule";
+import { isDemoMode } from "../features/settings-system/core/demo-mode";
+import { isAutoUpdateTime } from "../features/settings-system/core/auto-update-schedule";
 import { invalidateReleaseFeedCache } from "../lib/release-feed-server";
 import { loadUpdateView } from "../lib/update-view-server";
 import { requestUpdate } from "../lib/updater-client";

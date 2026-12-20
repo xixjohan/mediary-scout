@@ -1,6 +1,6 @@
 import { DEFAULT_ACCOUNT_ID, InMemoryWorkflowRepository, type WorkflowKind, type WorkflowStatus } from "@media-track/workflow";
 import { describe, expect, it } from "vitest";
-import { HOLD_GRACE_MS, hasActiveWorkflowRuns } from "./has-active-workflow-runs";
+import { HOLD_GRACE_MS, hasActiveWorkflowRuns } from "../features/acquisition/core/has-active-workflow-runs";
 
 async function saveRun(
   repo: InMemoryWorkflowRepository,

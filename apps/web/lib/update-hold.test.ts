@@ -7,7 +7,7 @@ import {
   setUpdateHold,
   updateHoldStartedAt,
   whileInFlight,
-} from "./update-hold";
+} from "../features/settings-system/core/update-hold";
 
 afterEach(() => clearUpdateHold());
 

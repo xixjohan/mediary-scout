@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildUpdateView, desktopDownload, desktopFeed, desktopView } from "./update-state";
+import { buildUpdateView, desktopDownload, desktopFeed, desktopView } from "../features/settings-system/core/update-state";
 
 const feed = [
   { tag: "v2026.10.02", date: "2026-10-02", commit: "c".repeat(40), notes: [] },

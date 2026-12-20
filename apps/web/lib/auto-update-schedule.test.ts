@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AUTO_UPDATE_HOURS, DEFAULT_AUTO_UPDATE_TIME, isAutoUpdateTime, shouldAutoUpdate } from "./auto-update-schedule";
+import { AUTO_UPDATE_HOURS, DEFAULT_AUTO_UPDATE_TIME, isAutoUpdateTime, shouldAutoUpdate } from "../features/settings-system/core/auto-update-schedule";
 
 const base = {
   enabled: true,

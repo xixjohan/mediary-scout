@@ -1,7 +1,7 @@
 import { connection } from "next/server";
-import { isDemoMode } from "../../../../lib/demo-mode";
+import { isDemoMode } from "../../core/demo-mode";
 import { getAutoUpdateSettings, getWorkflowRepository, resolveIsDesktop } from "../../../../lib/workflow-runtime";
-import { ACTIVE_UPDATER_PHASES, type UpdateView } from "../../../../lib/update-state";
+import { ACTIVE_UPDATER_PHASES, type UpdateView } from "../../core/update-state";
 import { loadUpdateView } from "../../../../lib/update-view-server";
 import { updateRepoSlug } from "../../../../lib/release-feed-server";
 import { resolveCurrentIsOwner } from "../../../../lib/settings-attention-server";

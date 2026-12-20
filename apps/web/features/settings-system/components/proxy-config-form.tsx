@@ -7,7 +7,7 @@ import {
   testProxyConnectionAction,
   type ProxyConfigInput,
 } from "../../../app/actions/settings-runtime-governance-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../../acquisition/core/run-action";
 
 function ProxyStatusAlert({ status, bold }: { status: { ok: boolean; message: string } | null; bold?: boolean }) {
   if (!status) return null;

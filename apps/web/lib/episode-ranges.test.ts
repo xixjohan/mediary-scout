@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collapseToRanges } from "./episode-ranges";
+import { collapseToRanges } from "../features/catalog/core/episode-ranges";
 
 describe("collapseToRanges", () => {
   it("returns [] for no codes", () => {

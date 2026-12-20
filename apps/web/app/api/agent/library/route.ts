@@ -2,7 +2,7 @@ import { connection, NextResponse, type NextRequest } from "next/server";
 import { agentApiGuard } from "../../../../lib/agent-api/guard";
 import { getOwnerAccountId } from "../../../../lib/agent-api/owner";
 import { getWorkflowRepository } from "../../../../lib/workflow-runtime";
-import { missingAiredEpisodeCodes } from "../../../../lib/subscription-missing";
+import { missingAiredEpisodeCodes } from "../../../../features/acquisition/core/subscription-missing";
 
 export async function GET(request: NextRequest) {
   await connection();

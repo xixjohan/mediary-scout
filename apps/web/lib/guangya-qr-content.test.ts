@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildGuangYaQrContent } from "./guangya-qr-content";
+import { buildGuangYaQrContent } from "../features/storage-drives/core/guangya-qr-content";
 
 /** The exact value the real site handed to its QR canvas on 2026-10-26. */
 const LIVE_VERIFICATION_URL =

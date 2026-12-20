@@ -1,6 +1,6 @@
 // apps/web/components/service-block.tsx
 import type { ReactNode } from "react";
-import type { ServicePill } from "../../lib/service-status";
+import type { ServicePill } from "../../features/settings-system/core/service-status";
 
 /**
  * 设置 → 资源与服务 的「服务块」：面板内每个服务一段固定节奏 ——

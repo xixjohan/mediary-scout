@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { runAction } from "./run-action";
+import { runAction } from "../features/acquisition/core/run-action";
 
 describe("runAction", () => {
   it("成功时透传返回值，不碰 onError", async () => {

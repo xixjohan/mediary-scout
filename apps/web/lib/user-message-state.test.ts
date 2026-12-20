@@ -27,7 +27,7 @@ import {
   visibleExchanges,
   type EditingMessage,
   type ThreadMessage,
-} from "./user-message-state";
+} from "../features/assistant/core/user-message-state";
 
 describe("user message state", () => {
   it("toggles episode tags and keeps them sorted", () => {

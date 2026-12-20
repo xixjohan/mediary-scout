@@ -9,15 +9,15 @@ import type {
   ActivityCompletedItem,
   ActivityView,
   RetryRefusalReason,
-} from "../../../lib/activity-view";
+} from "../core/activity-view";
 import { AgentTimeline } from "./agent-timeline";
 import { AppConfirmDialog, type ConfirmDialogSpec } from "../../../components/ui/app-confirm-dialog";
 // The run kind via the view type, NOT the workflow root barrel: the barrel `export *`s
 // is server-heavy, and a type-only barrel import can drag server-only code into this client bundle
 // (see request-track-button.tsx).
 type RunKind = ActivityActiveRun["kind"];
-import { activeRunLabel } from "../../../lib/activity-season-label";
-import { isDemoModeClient } from "../../../lib/demo-mode";
+import { activeRunLabel } from "../core/activity-season-label";
+import { isDemoModeClient } from "../../settings-system/core/demo-mode";
 import { demoCompletedItems, demoInProgressActivityItems } from "../../../lib/demo-session";
 import { useDemoAcquisitions, useDemoInProgress } from "../../../lib/use-demo-session";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { restoreNote, visibleAfterRefresh } from "./memory-notes-state";
+import { restoreNote, visibleAfterRefresh } from "../features/assistant/core/memory-notes-state";
 import type { MemoryItem } from "./agent-memory-server";
 
 const note = (name: string): MemoryItem => ({ name, text: name, verdict: null, driveLabel: null, updatedAt: "2026-09-25T00:00:00.000Z" });

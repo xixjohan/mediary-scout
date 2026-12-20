@@ -8,10 +8,10 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "../../../lib/use-router";
 import { X } from "lucide-react";
 import { deleteAgentMemoryAction, setAgentMemoryEnabledAction } from "../../../app/actions/assistant-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../../acquisition/core/run-action";
 import { relativeDayLabel } from "../../../lib/relative-day";
 import type { MemoryItem, MemoryStats } from "../../../lib/agent-memory-server";
-import { restoreNote, visibleAfterRefresh } from "../../../lib/memory-notes-state";
+import { restoreNote, visibleAfterRefresh } from "../../assistant/core/memory-notes-state";
 
 type Address = { scope: "global" } | { scope: "title"; mediaType: "movie" | "tv"; tmdbId: number };
 

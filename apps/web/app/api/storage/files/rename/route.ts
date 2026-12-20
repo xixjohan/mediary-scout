@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requirePermission } from "../../../../../lib/auth-chain";
 import { getScopedDriveFileManager } from "../../../../../lib/media-scope";
-import { isDemoMode } from "../../../../../lib/demo-mode";
+import { isDemoMode } from "../../../../../features/settings-system/core/demo-mode";
 
 export async function POST(request: NextRequest) {
   // 重命名同样按 item id 操作；归档/改名属 storage:organize（成员不持有）。

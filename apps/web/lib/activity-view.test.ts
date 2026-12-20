@@ -10,7 +10,7 @@ import {
   type WorkflowRepository,
   type WorkflowStatus,
 } from "@media-track/workflow";
-import { getActivityView } from "./activity-view";
+import { getActivityView } from "../features/activity/core/activity-view";
 
 function step(overrides: Partial<AgentStep> = {}): AgentStep {
   return {

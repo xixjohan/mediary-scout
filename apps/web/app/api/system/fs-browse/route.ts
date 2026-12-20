@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import type { Dirent } from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { isDemoMode } from "../../../../lib/demo-mode";
+import { isDemoMode } from "../../../../features/settings-system/core/demo-mode";
 import { requirePermission } from "../../../../lib/auth-chain";
 import { resolveDataRoot, resolveStrmOutputPath, toStrmOutputConfigPath } from "@media-track/workflow";
 

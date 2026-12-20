@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requirePermission } from "../../../lib/auth-chain";
 import { getWorkflowRepository, resolveGlobalWorkspace } from "../../../lib/workflow-runtime";
-import { isDemoMode } from "../../../lib/demo-mode";
+import { isDemoMode } from "../../../features/settings-system/core/demo-mode";
 import type { MediaLibrary, MediaLibraryType, LibraryDeliveryMode } from "@media-track/contracts";
 
 export async function GET(request: NextRequest) {

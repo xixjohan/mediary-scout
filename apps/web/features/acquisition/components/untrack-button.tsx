@@ -4,8 +4,8 @@ import { LoaderCircle, Trash2 } from "lucide-react";
 import { useState, useTransition } from "react";
 import { useRouter } from "../../../lib/use-router";
 import { untrackTitleAction } from "../../../app/actions/acquisition-actions";
-import { runAction } from "../../../lib/run-action";
-import { isDemoModeClient } from "../../../lib/demo-mode";
+import { runAction } from "../core/run-action";
+import { isDemoModeClient } from "../../settings-system/core/demo-mode";
 
 /**
  * 取消追踪按钮。整剧(无 seasonNumber)成功后跳回订阅;单季成功后 refresh 留在原页

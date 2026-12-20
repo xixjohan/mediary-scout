@@ -14,7 +14,7 @@ const recoverOrphanedRuns = vi.fn(async () => 0);
 const runStartupMigrations = vi.fn(async () => {});
 const validateRuntimeConfig = vi.fn();
 
-vi.mock("./lib/http-proxy", () => ({
+vi.mock("./features/settings-system/core/http-proxy", () => ({
   configureHttpProxyFromEnv: () => ({ enabled: false, proxyDisplay: "" }),
 }));
 vi.mock("@media-track/workflow", () => ({

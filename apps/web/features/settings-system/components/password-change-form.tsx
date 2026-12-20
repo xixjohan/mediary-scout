@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { LoaderCircle } from "lucide-react";
 import { changePasswordAction } from "../../../app/actions/auth-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../../acquisition/core/run-action";
 
 /** Self-service password change. On success all sessions are revoked server-side,
  *  so we send the user back to /login to sign in with the new password. */

@@ -4,7 +4,7 @@ import {
   type WorkflowRepository,
 } from "@media-track/workflow";
 import { getWorkflowRepository } from "../../../composition/runtime-container";
-import { isDemoMode } from "../../../lib/demo-mode";
+import { isDemoMode } from "../core/demo-mode";
 import { isUpdateHoldActive } from "../core/update-hold";
 import {
   getJevInheritedBaseUrl as getJevInheritedBaseUrlFromRepo,

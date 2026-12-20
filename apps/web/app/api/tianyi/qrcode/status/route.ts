@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { TianyiQrLoginClient, type TianyiQrSession } from "@media-track/workflow";
-import { validateTianyiQrSession } from "../../../../../lib/tianyi-qr-session";
+import { validateTianyiQrSession } from "../../../../../features/storage-drives/core/tianyi-qr-session";
 import { requirePermission } from "../../../../../lib/auth-chain";
 
 // POST (not GET like quark): the 天翼 poll needs the WHOLE session (uuid/paramId/

@@ -1,7 +1,7 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
 import { agentApiGuard } from "../../../../lib/agent-api/guard";
 import { acquireMedia, type AcquireInput } from "../../../../lib/agent-api/acquire";
-import { assertNotDemoFromEnv } from "../../../../lib/demo-mode";
+import { assertNotDemoFromEnv } from "../../../../features/settings-system/core/demo-mode";
 import { getOwnerAccountId } from "../../../../lib/agent-api/owner";
 
 export async function POST(request: NextRequest) {

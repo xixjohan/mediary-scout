@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { StorageOwnedByOtherAccountError } from "../../../../../lib/workflow-runtime";
 import { Pan115QrExchangeError } from "@media-track/workflow";
 
-vi.mock("../../../../../lib/demo-mode", () => ({ isDemoMode: () => false }));
+vi.mock("../../../../../features/settings-system/core/demo-mode", () => ({ isDemoMode: () => false }));
 // Mock completePan115QrLogin so we can throw controlled errors. Keep the class
 // symbol real (re-exported) so `instanceof` in the route still works.
 vi.mock("../../../../../lib/workflow-runtime", async () => {

@@ -4,7 +4,7 @@ import { SeasonRequestMenu } from "./season-request-menu";
 import { RequestTrackButton } from "./request-track-button";
 import { showHref } from "@media-track/workflow";
 import type { SearchCandidateCard } from "@media-track/workflow";
-import type { DoubanRating } from "../../../lib/douban-rating";
+import type { DoubanRating } from "../../catalog/core/douban-rating";
 
 function CandidateCardActions({
   acquiring,

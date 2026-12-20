@@ -24,10 +24,10 @@ import {
   libraryWallState,
   type LibraryWallStateValue,
   type TitleAggregateState,
-} from "./title-aggregate";
-import { createTtlMemo } from "./series-target-memo";
+} from "../features/catalog/core/title-aggregate";
+import { createTtlMemo } from "../features/catalog/core/series-target-memo";
 import { getDurableJsonCache } from "./durable-cache";
-import { missingAiredEpisodeCodes } from "./subscription-missing";
+import { missingAiredEpisodeCodes } from "../features/acquisition/core/subscription-missing";
 import type { DurableJsonCache } from "@media-track/workflow";
 import {
   ensureDemoSeeded,

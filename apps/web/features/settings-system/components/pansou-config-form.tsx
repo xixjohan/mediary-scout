@@ -7,7 +7,7 @@ import {
   savePanSouConfigAction,
 } from "../../../app/actions/settings-pansou-actions";
 import type { PanSouConfigSaveMode } from "../contracts/pansou-config";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../../acquisition/core/run-action";
 
 /** 已保存的凭据状态，只用于决定输入框是「显示占位符」还是「显示已保存」——
  *  绝不在客户端渲染里回显密码或令牌本身。 */

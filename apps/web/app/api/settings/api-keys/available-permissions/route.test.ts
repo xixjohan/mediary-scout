@@ -4,7 +4,7 @@ import { NextRequest } from "next/server";
 import { resetRuntimeContainerForTests } from "../../../../../composition/runtime-container";
 import { BUILTIN_ROLES } from "@media-track/shared";
 
-vi.mock("../../../../../lib/demo-mode", () => ({
+vi.mock("../../../../../features/settings-system/core/demo-mode", () => ({
   isDemoMode: () => false,
 }));
 

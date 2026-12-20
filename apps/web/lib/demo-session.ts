@@ -1,4 +1,4 @@
-import type { ActivityCompletedItem } from "./activity-view";
+import type { ActivityCompletedItem } from "../features/activity/core/activity-view";
 import { playbackStateAt, DEMO_PLAYBACK_TOTAL_MS } from "./demo-playback-timeline";
 
 export interface DemoAcquisitionEntry {

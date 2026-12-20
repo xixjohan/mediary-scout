@@ -5,8 +5,8 @@ import {
   initialTrickleState,
   inlineProgressView,
   trickleDisplayPercent,
-} from "./inline-progress";
-import type { ActivityActiveRun } from "./activity-view";
+} from "../features/activity/core/inline-progress";
+import type { ActivityActiveRun } from "../features/activity/core/activity-view";
 
 function run(over: Partial<ActivityActiveRun>): ActivityActiveRun {
   return {

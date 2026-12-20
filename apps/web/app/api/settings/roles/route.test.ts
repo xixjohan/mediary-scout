@@ -9,7 +9,7 @@ import {
 import { InMemoryWorkflowRepository } from "@media-track/workflow";
 
 // Mock isDemoMode
-vi.mock("../../../../lib/demo-mode", () => ({
+vi.mock("../../../../features/settings-system/core/demo-mode", () => ({
   isDemoMode: () => false,
 }));
 

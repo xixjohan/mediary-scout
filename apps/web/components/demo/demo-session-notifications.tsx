@@ -1,7 +1,7 @@
 "use client";
 
 import { CheckCircle2, PartyPopper } from "lucide-react";
-import { isDemoModeClient } from "../../lib/demo-mode";
+import { isDemoModeClient } from "../../features/settings-system/core/demo-mode";
 import { demoSessionNotifications } from "../../lib/demo-session";
 import { useDemoAcquisitions } from "../../lib/use-demo-session";
 

@@ -6,7 +6,7 @@ vi.mock("next/server", async () => {
 });
 
 const isDemoMode = vi.fn(() => false);
-vi.mock("../../../../lib/demo-mode", () => ({
+vi.mock("../../../../features/settings-system/core/demo-mode", () => ({
   isDemoMode: () => isDemoMode(),
 }));
 

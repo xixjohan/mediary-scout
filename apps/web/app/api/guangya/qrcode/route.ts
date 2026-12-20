@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { GuangYaDeviceLogin } from "@media-track/workflow";
-import { isDemoMode } from "../../../../lib/demo-mode";
+import { isDemoMode } from "../../../../features/settings-system/core/demo-mode";
 import { requirePermission } from "../../../../lib/auth-chain";
 
 /**

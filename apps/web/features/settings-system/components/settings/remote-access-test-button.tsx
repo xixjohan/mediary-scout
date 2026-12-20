@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { runAction } from "../../../../lib/run-action";
+import { runAction } from "../../../acquisition/core/run-action";
 import { testRemoteAccessConnectionAction } from "../../../../app/actions/auth-actions";
 
 /**

@@ -6,7 +6,7 @@ import {
   libraryWallState,
   seasonBadgeState,
   type AggregateSeasonInput,
-} from "./title-aggregate";
+} from "../features/catalog/core/title-aggregate";
 
 function season(overrides: Partial<AggregateSeasonInput>): AggregateSeasonInput {
   return {

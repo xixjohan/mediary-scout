@@ -6,7 +6,7 @@ vi.mock("next/server", async () => {
   return { ...actual, connection: vi.fn().mockResolvedValue(undefined) };
 });
 
-vi.mock("../../../../../lib/demo-mode", () => ({ isDemoMode: vi.fn(() => false) }));
+vi.mock("../../../../../features/settings-system/core/demo-mode", () => ({ isDemoMode: vi.fn(() => false) }));
 vi.mock("../../../../../lib/settings-attention-server", () => ({
   dismissSettingsAttentionItem: vi.fn(async () => {}),
 }));
@@ -39,11 +39,11 @@ vi.mock("../../../../../lib/workflow-runtime", () => ({  // S5.7ï¼šauth-chain é€
     },
 }));
 
-import { isDemoMode } from "../../../../../lib/demo-mode";
+import { isDemoMode } from "../../../../../features/settings-system/core/demo-mode";
 import { dismissSettingsAttentionItem } from "../../../../../lib/settings-attention-server";
 import { POST } from "./route";
 import { verifyToken } from "@media-track/shared";
-import { parseBearerToken } from "../../../../../lib/bearer-scheme";
+import { parseBearerToken } from "../../../../../features/auth/core/bearer-scheme";
 
 function post(body: unknown) {
   return POST(

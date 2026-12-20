@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { Pan115QrLoginClient } from "@media-track/workflow";
 import { requirePermission } from "../../../../../lib/auth-chain";
-import { formatNetworkError } from "../../../../../lib/http-proxy";
+import { formatNetworkError } from "../../../../../features/settings-system/core/http-proxy";
 
 // One long-poll round per request: the upstream endpoint holds the
 // connection until the status changes or ~30s passes; the browser just

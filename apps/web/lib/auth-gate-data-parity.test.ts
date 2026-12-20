@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { issueToken } from "@media-track/shared";
 import { proxy } from "../proxy";
-import { parseBearerToken } from "./bearer-scheme";
+import { parseBearerToken } from "../features/auth/core/bearer-scheme";
 
 /**
  * 闸机 vs 数据层一致性（第五轮逐维复核的实证件）：把同一请求头在四层上的

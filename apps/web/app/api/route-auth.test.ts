@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { issueToken, verifyToken } from "@media-track/shared";
-import { parseBearerToken } from "../../lib/bearer-scheme";
+import { parseBearerToken } from "../../features/auth/core/bearer-scheme";
 
 /**
  * S5.4 行为层：抽 6 个形态各异的路由，逐一验证三种凭据状态。
@@ -66,7 +66,7 @@ vi.mock("../../lib/workflow-runtime", () => ({  // S5.7：auth-chain 通道 3 �
   notificationWindowSince: () => 0,
 }));
 
-vi.mock("../../lib/demo-mode", () => ({ isDemoMode: () => false }));
+vi.mock("../../features/settings-system/core/demo-mode", () => ({ isDemoMode: () => false }));
 
 // 权限收敛后部分路由按权限点开门（settings/attention → system:settings）。
 // 本文件只断言"准入/拒绝"这条链，故安全上下文按站长语义（*）放行；
@@ -80,7 +80,7 @@ vi.mock("../../composition/runtime-container", () => ({
   }),
 }));
 
-vi.mock("../../lib/activity-view", () => ({ getActivityView: vi.fn(async () => ({ queue: [], running: [], completed: [] })) }));
+vi.mock("../../features/activity/core/activity-view", () => ({ getActivityView: vi.fn(async () => ({ queue: [], running: [], completed: [] })) }));
 
 vi.mock("../../lib/settings-attention-server", () => ({
   loadSettingsAttentionSummary: vi.fn(async () => ({ count: 0, severity: null, items: [] })),

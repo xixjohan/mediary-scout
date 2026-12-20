@@ -1,7 +1,7 @@
 "use server";
 
 import type { PanSouAuth } from "@media-track/workflow";
-import { assertNotDemo } from "../../lib/demo-mode";
+import { assertNotDemo } from "../../features/settings-system/core/demo-mode";
 import type { PushSettingsActionResult } from "./settings-system-actions";
 import type { PanSouConfigInput, PanSouConfigSaveMode } from "../../features/settings-system/contracts/pansou-config";
 
@@ -97,7 +97,7 @@ async function resolvePanSouSaveTarget(
       ? { ok: true, baseURL: trimmed, persistOverride: true }
       : { ok: false, message: "请先填写 PanSou 地址；清除地址覆盖请使用单独的恢复按钮。" };
   }
-  const { resolveUserPanSouBaseUrl, DEFAULT_PANSOU_BASE_URL } = await import("../../lib/pansou-chain");
+  const { resolveUserPanSouBaseUrl, DEFAULT_PANSOU_BASE_URL } = await import("../../features/acquisition/core/pansou-chain");
   const dbBaseURL = await repository.getAccountSetting(accountId, baseURLSettingKey);
   return {
     ok: true,
@@ -114,7 +114,7 @@ async function resolveEffectivePanSouCredentials(
 ): Promise<PanSouConfigInput> {
   const effective = { ...credentials };
   const { PANSOU_USERNAME_SETTING_KEY, PANSOU_PASSWORD_SETTING_KEY, PANSOU_TOKEN_SETTING_KEY } = await import(
-    "../../lib/pansou-chain"
+    "../../features/acquisition/core/pansou-chain"
   );
   if (mode === "credentials" && !credentials.password && !credentials.token) {
     let passwordRestored = false;
@@ -138,7 +138,8 @@ async function decryptPanSouSecret(encrypted: string): Promise<string> {
   try {
     const { decryptSecret } = await import("@media-track/shared");
     return decryptSecret(encrypted).trim();
-  } catch {
+  } catch (err) {
+    console.warn("[pansou-settings] 凭据解密失败，按未配置处理:", err instanceof Error ? err.message : String(err));
     return "";
   }
 }
@@ -152,7 +153,7 @@ async function writePanSouCredentials(
     PANSOU_USERNAME_SETTING_KEY,
     PANSOU_PASSWORD_SETTING_KEY,
     PANSOU_TOKEN_SETTING_KEY,
-  } = await import("../../lib/pansou-chain");
+  } = await import("../../features/acquisition/core/pansou-chain");
   const { encryptSecret } = await import("@media-track/shared");
   await repository.setAccountSetting(accountId, PANSOU_USERNAME_SETTING_KEY, credentials.username);
   await repository.setAccountSetting(

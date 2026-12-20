@@ -1,8 +1,8 @@
-import { isDemoMode } from "../../../../lib/demo-mode";
+import { isDemoMode } from "../../../../features/settings-system/core/demo-mode";
 import { NextResponse, type NextRequest } from "next/server";
 import { Pan115QrLoginClient } from "@media-track/workflow";
 import { requirePermission } from "../../../../lib/auth-chain";
-import { formatNetworkError } from "../../../../lib/http-proxy";
+import { formatNetworkError } from "../../../../features/settings-system/core/http-proxy";
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const gate = await requirePermission(request, "system:settings");

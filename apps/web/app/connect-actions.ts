@@ -1,7 +1,7 @@
 "use server";
 
 import { headers } from "next/headers";
-import { assertNotDemo } from "../lib/demo-mode";
+import { assertNotDemo } from "../features/settings-system/core/demo-mode";
 import {
   hasLoginPassword,
   isMultiUserEnabled,
@@ -35,7 +35,7 @@ import {
   setConnectLinkPending,
   setConnectPendingOrder,
 } from "../lib/connect-link-store";
-import { instanceEnvFingerprint, scoutConnectBaseUrl } from "../lib/remote-access";
+import { instanceEnvFingerprint, scoutConnectBaseUrl } from "../features/settings-system/core/remote-access";
 import { startTunnel } from "../lib/updater-client";
 import { resolveRequestOriginOrNull } from "../lib/request-origin";
 import { testRemoteAccessConnectionAction } from "./actions";

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { doubanCacheKey, fetchDoubanRatingFromUpstream, getDoubanRating, getDoubanRatings } from "./douban-rating";
+import { doubanCacheKey, fetchDoubanRatingFromUpstream, getDoubanRating, getDoubanRatings } from "../features/catalog/core/douban-rating";
 
 const { cacheValues, cacheMock } = vi.hoisted(() => {
   const cacheValues = new Map<string, unknown>();

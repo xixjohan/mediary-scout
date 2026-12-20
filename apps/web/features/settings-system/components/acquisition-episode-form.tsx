@@ -5,7 +5,7 @@ import { Check, Compass, FolderTree, LoaderCircle, RotateCcw } from "lucide-reac
 import type { AcquisitionEpisodePolicies, QualityCutoffPreference } from "@media-track/workflow";
 import { DEFAULT_EPISODE_POLICIES } from "@media-track/workflow";
 import { saveAcquisitionEpisodePoliciesAction } from "../../../app/actions/settings-system-actions";
-import { runAction } from "../../../lib/run-action";
+import { runAction } from "../../acquisition/core/run-action";
 
 const CUTOFF_OPTIONS: Array<{ key: QualityCutoffPreference; label: string }> = [
   { key: "none", label: "不设截止线（始终尝试获取更高画质）" },
