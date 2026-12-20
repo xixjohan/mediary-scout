@@ -480,6 +480,7 @@ export class Storage115Executor implements StorageExecutor {
   private readonly api: Pan115StorageApi;
   private readonly protectedDirectoryIds: Set<string>;
   private readonly writeScopeDirectoryIds: Set<string>;
+  private readonly derivedScopeIds = new Set<string>();
   private readonly moviesDirectoryId: string | null;
   private readonly minVideoSizeBytes: number;
   private readonly videoExtensions: Set<string>;
@@ -579,15 +580,13 @@ export class Storage115Executor implements StorageExecutor {
       if (isDirectory(item) && itemName(item) === input.name) {
         const existingId = directoryIdFromItem(item);
         if (existingId) {
-          const normExisting = normalizeDirectoryId(existingId);
-          this.writeScopeDirectoryIds.add(normExisting);
+          this.derivedScopeIds.add(normalizeDirectoryId(existingId));
           return existingId;
         }
       }
     }
     const createdId = await this.callApi("createFolder", () => this.api.createFolder({ ...input, parentId: safeParentId }));
-    const normCreated = normalizeDirectoryId(createdId);
-    this.writeScopeDirectoryIds.add(normCreated);
+    this.derivedScopeIds.add(normalizeDirectoryId(createdId));
     return createdId;
   }
 
@@ -1276,7 +1275,8 @@ export class Storage115Executor implements StorageExecutor {
     const items = await this.callApi("listItems", () => this.api.listItems({ directoryId }));
     const dirs: Array<{ id: string; name: string }> = [];
     const normParent = normalizeDirectoryId(directoryId);
-    const parentInScope = this.writeScopeDirectoryIds.has(normParent);
+    const parentInScope =
+      this.writeScopeDirectoryIds.has(normParent) || this.derivedScopeIds.has(normParent);
     for (const item of items) {
       if (!isDirectory(item)) {
         continue;
@@ -1285,7 +1285,7 @@ export class Storage115Executor implements StorageExecutor {
       if (id) {
         dirs.push({ id, name: itemName(item) });
         if (parentInScope) {
-          this.writeScopeDirectoryIds.add(normalizeDirectoryId(id));
+          this.derivedScopeIds.add(normalizeDirectoryId(id));
         }
       }
     }
@@ -1463,7 +1463,7 @@ export class Storage115Executor implements StorageExecutor {
     if (this.writeScopeDirectoryIds.size === 0) {
       return normalized;
     }
-    if (this.writeScopeDirectoryIds.has(normalized)) {
+    if (this.writeScopeDirectoryIds.has(normalized) || this.derivedScopeIds.has(normalized)) {
       return normalized;
     }
 
@@ -1476,7 +1476,7 @@ export class Storage115Executor implements StorageExecutor {
     const pathIds = info.path.map((part) => stringValue(part.cid)).filter((cid) => cid.length > 0);
     const pathNames = info.path.map((part) => stringValue(part.name)).filter((name) => name.length > 0);
     const joinedPath = pathNames.length > 0 ? pathNames.join("/") : "(unknown)";
-    if (!pathIds.some((cid) => this.writeScopeDirectoryIds.has(cid))) {
+    if (!pathIds.some((cid) => this.writeScopeDirectoryIds.has(cid) || this.derivedScopeIds.has(cid))) {
       throw new Error(
         `WRITE_SCOPE_VIOLATION: refusing to ${action} outside configured write scope; ` +
           `cid=${normalized}; path=${joinedPath}`,

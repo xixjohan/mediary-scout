@@ -190,6 +190,10 @@ function hasSequelOrSubtitleConflict(candidate: CandidateIdentity, targetLabel: 
   return SEQUEL_SUFFIX_PATTERN.test(remainder);
 }
 
+const SHORT_GENERIC_TITLE_STOPWORDS = new Set([
+  "the", "and", "for", "new", "one", "all", "man", "men", "war", "big", "red", "bad", "day", "our", "out",
+]);
+
 /**
  * 单个目标标签 vs 候选的四条命中路径。
  *
@@ -205,7 +209,14 @@ function labelMatches(candidate: CandidateIdentity, label: string): boolean {
     return true;
   }
   if (containsWholeLabel(candidate.label, label)) return true;
-  if (containsWholeLabel(label, candidate.label)) return true;
+  // 防止解析器把 `"The Studio"` 截成 `"the"` 后反向包含命中 `"thedarkknight"`。
+  const candidateIsGenericPrefix =
+    candidate.label.length <= 3 || SHORT_GENERIC_TITLE_STOPWORDS.has(candidate.label);
+  const reverseAllowed =
+    !candidateIsGenericPrefix ||
+    candidate.label === label ||
+    candidate.leadingLabel === label;
+  if (reverseAllowed && containsWholeLabel(label, candidate.label)) return true;
   // 纯数字目标只认完整包含：零散数字重叠必然撞车。
   if (/^[0-9]+$/.test(label)) return false;
   return overlapRatio(candidate.label, label) >= 0.6;

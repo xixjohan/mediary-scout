@@ -138,6 +138,7 @@ describe("身份判定细节（matchIdentity 直测）", () => {
     expect(matchIdentityByNameSafe(tdk, "蝙蝠侠：黑暗骑士崛起.1080p.BD中英双字.mp4")).toBe(false);
     expect(matchIdentityByNameSafe(tdk, "蝙蝠侠：黑暗骑士崛起 - 蝙蝠侠：黑暗骑士崛起.1080p.国英双语.BD中英双字.mp4")).toBe(false);
     expect(matchIdentityByNameSafe(tdk, "蝙蝠侠：黑暗骑士 (2008) {tmdbid-49026}.mp4")).toBe(false);
+    expect(matchIdentityByNameSafe(tdk, "The Studio")).toBe(false);
 
     const dune1 = titleIdentityFrom({ title: "沙丘", originalTitle: "Dune", aliases: [] });
     expect(matchIdentityByNameSafe(dune1, "沙丘2 2024 1080p")).toBe(false);
