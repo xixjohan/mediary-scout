@@ -20,7 +20,7 @@ import {
 import { seriesTargetFor } from "../../../../../lib/title-hub";
 import { parseSeasonEpisodeRangesBody } from "../../../../../lib/subscription-policy-season-ranges";
 import { parseSubtitlePreference, parseSubscriptionPriorityGroups } from "../../../../../lib/subscription-policy-validation";
-import { resourceCache, resourceLimiter } from "../../resources/cache";
+import { buildSearchCacheKey, resourceCache, resourceLimiter } from "../../resources/cache";
 import { resolvePreviewDriveProvider } from "./drive-provider";
 
 /**
@@ -63,7 +63,7 @@ type PreviewRunOutcome =
   | { kind: "throttled"; retryAfterMs: number }
   | { kind: "error"; message: string };
 
-type ProgressEvent = { done: number; total: number; currentKeyword: string };
+type ProgressEvent = { done: number; total: number; currentKeyword: string; matchedCount?: number; foundCount?: number };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -116,7 +116,8 @@ function previewKeywords(title: MediaTitle, request: PreviewRequest): string[] {
         buildTitleSearchKeywords(title, { seasonNumber, customKeywords: request.policy.customKeywords }),
       )
     : buildTitleSearchKeywords(title, { customKeywords: request.policy.customKeywords });
-  return [...new Set(options.map((entry) => entry.keyword))];
+  const cleaned = options.map((entry) => entry.keyword.replace(/[:：/]/g, " ").replace(/\s+/g, " ").trim());
+  return [...new Set(cleaned.filter((kw) => kw.length > 0))];
 }
 
 /**
@@ -278,7 +279,31 @@ export async function POST(request: NextRequest): Promise<Response> {
   const keywords = previewKeywords(title, parsed);
   const settings = getAccountScopedSettings(accountId);
   const filterPreferences = await getAcquisitionFilterPreferences(settings);
-  const provider = await getWorkerResourceProvider(settings, await resolvePreviewDriveProvider(accountId), accountId);
+  const provider = await getWorkerResourceProvider(
+    settings,
+    await resolvePreviewDriveProvider(accountId),
+    accountId,
+    { searchMode: "preview" },
+  );
+  const sharedSeasonSuffix = parsed.seasonNumbers.length === 1
+    ? buildSearchCacheKey(undefined, parsed.seasonNumbers[0], undefined)
+    : undefined;
+  const cacheKeySuffix = parsed.refresh
+    ? `refresh:${Math.floor(Date.now() / 60_000)}`
+    : sharedSeasonSuffix;
+  const identity = identityOf(title);
+
+  const dedupePolicyResources = (candidates: readonly { title: string }[]): PolicyResource[] => {
+    const resources: PolicyResource[] = [];
+    const seen = new Set<string>();
+    for (const candidate of candidates) {
+      const key = candidate.title.trim().toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      resources.push(policyResourceFromTitle(candidate.title));
+    }
+    return resources;
+  };
 
   const runPreview = async (onProgress?: (event: ProgressEvent) => void): Promise<PreviewRunOutcome> => {
     const result = await withTimeout(
@@ -291,9 +316,22 @@ export async function POST(request: NextRequest): Promise<Response> {
         limiter: resourceLimiter,
         loadCachedCandidates: async () => [],
         filterPreferences,
-        // 「重新搜索」是一次显式刷新：用独立缓存键，仍然受同一个限流器约束。
-        ...(parsed.refresh ? { cacheKeySuffix: `refresh:${Math.floor(Date.now() / 60_000)}` } : {}),
-        ...(onProgress ? { onChunk: (event) => onProgress(event.progress) } : {}),
+        concurrency: 3,
+        signal: request.signal,
+        ...(cacheKeySuffix ? { cacheKeySuffix } : {}),
+        ...(onProgress
+          ? {
+              onChunk: (event) => {
+                const resources = dedupePolicyResources(event.allCandidates);
+                const partial = previewPolicy(parsed.policy, resources, { identity });
+                onProgress({
+                  ...event.progress,
+                  matchedCount: partial.matchedCount,
+                  foundCount: resources.length,
+                });
+              },
+            }
+          : {}),
       }),
       PREVIEW_TIMEOUT_MS,
     );
@@ -303,14 +341,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     // 按展示名去重：资源取数按 candidateId 去重，而同一份资源换了关键词就可能拿到
     // 不同的 id。预览数的是「用户眼里的资源」，同名只算一个——否则「命中 24 个」里
     // 一半是重复名字，数字就不再是承诺。
-    const resources: PolicyResource[] = [];
-    const seen = new Set<string>();
-    for (const candidate of result.candidates) {
-      const key = candidate.title.trim().toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      resources.push(policyResourceFromTitle(candidate.title));
-    }
+    const resources = dedupePolicyResources(result.candidates);
     return {
       kind: "ok",
       cached: result.cached,
@@ -318,7 +349,7 @@ export async function POST(request: NextRequest): Promise<Response> {
       // 身份闸门：预览的「命中」必须只算这部作品的资源。title 早在 resolvePreviewTitle
       // 就拿到了，之前只把名字喂给匹配器 —— 于是只写 `1080p` 的规则会把别家的 1080p
       // 全算成命中（2026-11-17 事故）。
-      preview: previewPolicy(parsed.policy, resources, { identity: identityOf(title) }),
+      preview: previewPolicy(parsed.policy, resources, { identity }),
     };
   };
 
@@ -380,7 +411,13 @@ function createPreviewNdjsonStream(
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (payload: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
+      const send = (payload: unknown) => {
+        try {
+          controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
+        } catch {
+          // Expected: client may abort or close the preview stream early.
+        }
+      };
       try {
         const outcome = await runPreview((progress) => send({ type: "progress", progress }));
         if (outcome.kind === "ok") {
@@ -393,7 +430,11 @@ function createPreviewNdjsonStream(
       } catch (error) {
         send({ type: "error", message: isTimeout(error) ? "检索超时，规则本身未保存" : "搜索失败，无法预览" });
       } finally {
-        controller.close();
+        try {
+          controller.close();
+        } catch {
+          // Expected: stream may already be closed after client disconnect.
+        }
       }
     },
   });

@@ -34,83 +34,20 @@ export interface PanSouFetchInit {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
 
-/** PanSou searches in progress per server, across every provider in this process.
- *  One PanSou fans each search out to dozens of channels and starts answering 502
- *  at about four simultaneous searches (measured 2026-09-25); parallel patrol runs
- *  share it, so their searches queue here instead of failing as "source down". */
-export const MAX_IN_FLIGHT_PER_SERVER = 2;
-export const MAX_WAITERS_PER_SERVER = 10;
-export const DEFAULT_SLOT_WAIT_TIMEOUT_MS = 30_000;
+import {
+  _resetPanSouServerSlotsForTests,
+  DEFAULT_SLOT_WAIT_TIMEOUT_MS,
+  MAX_IN_FLIGHT_PER_SERVER,
+  MAX_WAITERS_PER_SERVER,
+  withPanSouServerSlot as withServerSlot,
+} from "./pansou-server-slot.js";
 
-interface ServerWaiter {
-  resolve: () => void;
-  reject: (err: Error) => void;
-}
-
-const serverSlots = new Map<string, { inFlight: number; waiters: ServerWaiter[] }>();
-
-export function _resetPanSouServerSlotsForTests(): void {
-  serverSlots.clear();
-}
-
-async function withServerSlot<T>(
-  baseURL: string,
-  call: () => Promise<T>,
-  options?: { slotTimeoutMs?: number | undefined } | undefined,
-): Promise<T> {
-  const timeoutMs = options?.slotTimeoutMs ?? DEFAULT_SLOT_WAIT_TIMEOUT_MS;
-  let slot = serverSlots.get(baseURL);
-  if (!slot) {
-    slot = { inFlight: 0, waiters: [] };
-    serverSlots.set(baseURL, slot);
-  }
-  if (slot.inFlight >= MAX_IN_FLIGHT_PER_SERVER) {
-    if (slot.waiters.length >= MAX_WAITERS_PER_SERVER) {
-      throw new Error(
-        `PANSOU_QUEUE_OVERFLOW: PanSou 服务器 [${baseURL}] 排队请求过多 (${slot.waiters.length})，已超过上限 ${MAX_WAITERS_PER_SERVER}，拒绝入队`,
-      );
-    }
-    await new Promise<void>((resolve, reject) => {
-      let timer: NodeJS.Timeout | null = null;
-      const waiter: ServerWaiter = {
-        resolve: () => {
-          if (timer) clearTimeout(timer);
-          resolve();
-        },
-        reject: (err: Error) => {
-          if (timer) clearTimeout(timer);
-          reject(err);
-        },
-      };
-      if (timeoutMs > 0 && Number.isFinite(timeoutMs)) {
-        timer = setTimeout(() => {
-          const idx = slot!.waiters.indexOf(waiter);
-          if (idx !== -1) {
-            slot!.waiters.splice(idx, 1);
-          }
-          reject(
-            new Error(
-              `PANSOU_SLOT_TIMEOUT: 等待 PanSou [${baseURL}] 搜索通道超时 (${timeoutMs}ms)`,
-            ),
-          );
-        }, timeoutMs);
-      }
-      slot!.waiters.push(waiter);
-    });
-  } else {
-    slot.inFlight += 1;
-  }
-  try {
-    return await call();
-  } finally {
-    const next = slot.waiters.shift();
-    if (next) {
-      next.resolve();
-    } else if ((slot.inFlight -= 1) === 0) {
-      serverSlots.delete(baseURL);
-    }
-  }
-}
+export {
+  _resetPanSouServerSlotsForTests,
+  DEFAULT_SLOT_WAIT_TIMEOUT_MS,
+  MAX_IN_FLIGHT_PER_SERVER,
+  MAX_WAITERS_PER_SERVER,
+};
 
 export type PanSouFetchJson = (url: string, init: PanSouFetchInit) => Promise<unknown>;
 
@@ -206,6 +143,10 @@ export interface PanSouResourceProviderOptions {
   slotTimeoutMs?: number | undefined;
   /** Delay between completeness polls (ms). */
   searchPollMs?: number;
+  /** Stop immediately when the first poll returns zero links (used by fast interactive preview). */
+  skipEmptyRepoll?: boolean | undefined;
+  /** Acquire the per-server concurrency slot around each fetch instead of across inter-poll sleeps. */
+  releaseSlotBetweenPolls?: boolean | undefined;
   /** Injectable sleep (tests pass a no-op). */
   wait?: (ms: number) => Promise<void>;
   /** Abort a single search request after this many ms (default 20s). */
@@ -235,6 +176,8 @@ export class PanSouResourceProvider implements ResourceProvider {
   private readonly maxSearchAttempts: number;
   private readonly slotTimeoutMs?: number | undefined;
   private readonly searchPollMs: number;
+  private readonly skipEmptyRepoll: boolean;
+  private readonly releaseSlotBetweenPolls: boolean;
   private readonly wait: (ms: number) => Promise<void>;
   private readonly allowedTypes: Set<ResourceType> | null;
   private readonly requestTimeoutMs: number;
@@ -248,6 +191,8 @@ export class PanSouResourceProvider implements ResourceProvider {
     this.now = options.now ?? (() => new Date().toISOString());
     this.maxSearchAttempts = options.maxSearchAttempts ?? 4;
     this.searchPollMs = options.searchPollMs ?? 2500;
+    this.skipEmptyRepoll = options.skipEmptyRepoll ?? false;
+    this.releaseSlotBetweenPolls = options.releaseSlotBetweenPolls ?? false;
     this.wait = options.wait ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.allowedTypes = options.allowedTypes ? new Set(options.allowedTypes) : null;
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -357,12 +302,15 @@ export class PanSouResourceProvider implements ResourceProvider {
   }
 
   async search(input: { keyword: string; workflowRunId?: string }): Promise<ResourceSnapshot> {
-    // The slot covers the whole poll loop, not each request: between polls PanSou
+    if (this.releaseSlotBetweenPolls) {
+      return this.pollSearch(input, true);
+    }
+    // The slot covers the whole poll loop in full mode: between polls PanSou
     // is still fanning the search out to its channels, which is the load that 502s.
-    return withServerSlot(this.baseURL, () => this.pollSearch(input), this.slotTimeoutMs !== undefined ? { slotTimeoutMs: this.slotTimeoutMs } : undefined);
+    return withServerSlot(this.baseURL, () => this.pollSearch(input, false), this.slotTimeoutMs !== undefined ? { slotTimeoutMs: this.slotTimeoutMs } : undefined);
   }
 
-  private async pollSearch(input: { keyword: string; workflowRunId?: string }): Promise<ResourceSnapshot> {
+  private async pollSearch(input: { keyword: string; workflowRunId?: string }, slotPerFetch: boolean): Promise<ResourceSnapshot> {
     // PanSou is async/streaming: the first call returns quick cached results and
     // async-plugin results land on LATER calls (5 → 35 115-links, 0 → 419
     // magnets). Poll until the link count stops growing so the agent always
@@ -370,10 +318,13 @@ export class PanSouResourceProvider implements ResourceProvider {
     // from the agent issuing FEWER searches, not from cutting this short.
     let facts: PanSouLinkFact[] = [];
     let failure: unknown = null;
+    const slotOpts = this.slotTimeoutMs !== undefined ? { slotTimeoutMs: this.slotTimeoutMs } : undefined;
     for (let attempt = 0; attempt < this.maxSearchAttempts; attempt += 1) {
       let next: PanSouLinkFact[];
       try {
-        next = await this.fetchFacts(input.keyword);
+        next = slotPerFetch
+          ? await withServerSlot(this.baseURL, () => this.fetchFacts(input.keyword), slotOpts)
+          : await this.fetchFacts(input.keyword);
       } catch (error) {
         // 认证失败不是「源临时不可用」，是「我们没资格进这道门」，必须原样抛出。
         // 吞成 sourceHealth 会让它被 classifySourceFailure 折成 unreachable，而
@@ -389,8 +340,8 @@ export class PanSouResourceProvider implements ResourceProvider {
       }
       if (next.length > facts.length) {
         facts = next;
-      } else if (attempt > 0) {
-        break; // stabilized: no new links since the previous poll
+      } else if (attempt > 0 || (this.skipEmptyRepoll && next.length === 0)) {
+        break; // stabilized, or fast preview skipping empty repoll
       }
       if (attempt < this.maxSearchAttempts - 1) {
         await this.wait(this.searchPollMs);

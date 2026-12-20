@@ -51,6 +51,10 @@ export interface TitleResourceDeps {
   cacheKeySuffix?: string | undefined;
   /** Optional streaming chunk callback for progressive candidate emission. */
   onChunk?: ((event: TitleResourceProgressEvent) => void) | undefined;
+  /** Optional concurrency cap for keyword fan-out (defaults to 2). */
+  concurrency?: number | undefined;
+  /** Optional abort signal so cancelled previews stop launching further keyword searches. */
+  signal?: AbortSignal | undefined;
   /** 可选的资源排毒与过滤偏好配置 */
   filterPreferences?: AcquisitionFilterPreferences | undefined;
 }
@@ -113,7 +117,11 @@ export async function resolveTitleResources(deps: TitleResourceDeps): Promise<Ti
     let done = 0;
     const total = deps.keywords.length;
 
-    await mapWithConcurrency(deps.keywords, 2, async (keyword) => {
+    const keywordConcurrency = Math.max(1, Math.min(4, deps.concurrency ?? 2));
+    await mapWithConcurrency(deps.keywords, keywordConcurrency, async (keyword) => {
+      if (deps.signal?.aborted) {
+        return;
+      }
       try {
         const snapshot = await deps.search({ keyword });
         perKeyword.push(snapshot);

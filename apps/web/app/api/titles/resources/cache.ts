@@ -32,3 +32,19 @@ export const resourceLimiter = new CooldownLimiter({
   now: () => Date.now(),
   cooldownMs: RESOURCE_COOLDOWN_MS,
 });
+
+/**
+ * Shared cache-key suffix builder so `/api/titles/resources` and
+ * `/api/titles/subscription-policy/preview` hit the exact same 30-min cache entry.
+ */
+export function buildSearchCacheKey(
+  customKeyword?: string,
+  seasonNumber?: number,
+  episodeNumber?: number,
+): string | undefined {
+  const parts: string[] = [];
+  if (customKeyword) parts.push(customKeyword);
+  if (seasonNumber) parts.push(`s${seasonNumber}`);
+  if (episodeNumber) parts.push(`e${episodeNumber}`);
+  return parts.length > 0 ? parts.join(":") : undefined;
+}

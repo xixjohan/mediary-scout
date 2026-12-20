@@ -305,6 +305,9 @@ function ReviewResources(props: SubscriptionModalViewProps) {
         <p>
           正在检索 {props.previewProgress.done} / {props.previewProgress.total || "?"} 个关键词
           {props.previewProgress.currentKeyword ? `（当前：${props.previewProgress.currentKeyword}）` : ""}
+          {typeof props.previewProgress.foundCount === "number" && props.previewProgress.foundCount > 0
+            ? ` · 已发现 ${props.previewProgress.foundCount} 条，当前命中 ${props.previewProgress.matchedCount ?? 0} 条`
+            : ""}
         </p>
       ) : null}
       {props.previewError ? <p className="subscription-config-error">{props.previewError}</p> : null}

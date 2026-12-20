@@ -691,7 +691,7 @@ export async function getWorkerResourceProvider(
   settings?: { getSetting(key: string): Promise<string | null> },
   provider: string = "pan115",
   accountId?: string,
-  options?: { backends?: readonly SearchBackend[] | undefined },
+  options?: { backends?: readonly SearchBackend[] | undefined; searchMode?: "full" | "preview" | undefined },
 ): Promise<ResourceProvider> {
   if (process.env.MEDIA_TRACK_WORKFLOW_ADAPTER === "pansou") {
     const effectiveAccountId = accountId ?? (await getCurrentAccountId());
@@ -717,6 +717,7 @@ export async function getWorkerResourceProvider(
       panSouAuth,
       prowlarr,
       haisouApiKey,
+      searchMode: options?.searchMode,
     });
 
     return getOrBuildCachedResourceProvider(cacheKey, () =>
@@ -729,6 +730,7 @@ export async function getWorkerResourceProvider(
         panSouAuth,
         prowlarr,
         haisouApiKey,
+        searchMode: options?.searchMode,
       }),
     );
   }

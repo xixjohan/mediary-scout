@@ -56,6 +56,29 @@ describe("PanSouResourceProvider", () => {
     expect(peak).toBe(2);
   });
 
+  it("skips empty repoll and releases slot between polls when preview flags are enabled", async () => {
+    let calls = 0;
+    let waits = 0;
+    const provider = new PanSouResourceProvider({
+      baseURL: "https://fast-preview.example",
+      maxSearchAttempts: 3,
+      searchPollMs: 2500,
+      skipEmptyRepoll: true,
+      releaseSlotBetweenPolls: true,
+      wait: async () => {
+        waits += 1;
+      },
+      fetchJson: async () => {
+        calls += 1;
+        return { code: 0, data: { results: [] } };
+      },
+    });
+    const snapshot = await provider.search({ keyword: "empty-kw" });
+    expect(snapshot.candidates).toEqual([]);
+    expect(calls).toBe(1);
+    expect(waits).toBe(0);
+  });
+
   it("frees the slot when a search throws", async () => {
     let calls = 0;
     const provider = new PanSouResourceProvider({

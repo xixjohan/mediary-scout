@@ -119,6 +119,8 @@ export function buildPanSouProviderChain(input: {
   /** 测试 seam：与 PanSouResourceProviderOptions.fetchJson 同义，透传下去。
    *  没有它就断言不了「认证头一路带到了最终 provider」。 */
   fetchJson?: PanSouFetchJson | undefined;
+  /** 搜索模式：full（后台巡检完整轮询）| preview（交互预览快速首轮返回，避免硬睡 2.5s）。 */
+  mode?: "full" | "preview" | undefined;
   /** 每次搜索后把「自建源这次行不行」记下来。设置页徽章每 8s 轮询,绝不能在那条
    *  路径上真打网络,所以只能由真实搜索顺手回写。
    *
@@ -130,11 +132,15 @@ export function buildPanSouProviderChain(input: {
   // 归一化后再比:用户把官方地址填成带尾斜杠的 `.../`(很常见)时,字符串直比会
   // 误判成「自建源」,于是白包一层 fallback —— 失败时跑两遍、还把结果标 degraded。
   const user = normalizePanSouBaseUrl(input.userBaseURL);
+  const previewOpts = input.mode === "preview"
+    ? { maxSearchAttempts: 1, requestTimeoutMs: 10_000, skipEmptyRepoll: true, releaseSlotBetweenPolls: true }
+    : {};
   const hasCustom = user !== "" && user !== DEFAULT_PANSOU_BASE_URL;
   if (!hasCustom) {
     return new PanSouResourceProvider({
       baseURL: user || DEFAULT_PANSOU_BASE_URL,
       allowedTypes: input.allowedTypes,
+      ...previewOpts,
     });
   }
   const primary = new PanSouResourceProvider({
@@ -142,6 +148,7 @@ export function buildPanSouProviderChain(input: {
     allowedTypes: input.allowedTypes,
     auth: input.auth,
     fetchJson: input.fetchJson,
+    ...previewOpts,
   });
   return new FallbackResourceProvider({
     primary: {
@@ -155,6 +162,7 @@ export function buildPanSouProviderChain(input: {
       provider: new PanSouResourceProvider({
         baseURL: DEFAULT_PANSOU_BASE_URL,
         allowedTypes: input.allowedTypes,
+        ...previewOpts,
       }),
     },
   });

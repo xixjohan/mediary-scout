@@ -269,6 +269,7 @@ export function buildResourceProviderCacheKey(input: {
   panSouAuth: PanSouAuth | undefined;
   prowlarr: { baseURL?: string | undefined; apiKey?: string | undefined } | undefined;
   haisouApiKey: string | undefined;
+  searchMode?: "full" | "preview" | undefined;
 }): string {
   const configHash = createHash("sha256")
     .update(
@@ -279,6 +280,7 @@ export function buildResourceProviderCacheKey(input: {
         prowlarrBaseUrl: input.prowlarr?.baseURL ?? null,
         prowlarrApiKey: input.prowlarr?.apiKey ?? null,
         haisouApiKey: input.haisouApiKey ?? null,
+        searchMode: input.searchMode ?? "full",
       }),
     )
     .digest("hex")
@@ -310,6 +312,7 @@ export async function createSearchProviderRegistry(input: {
   panSouAuth: PanSouAuth | undefined;
   prowlarr: { baseURL?: string | undefined; apiKey?: string | undefined } | undefined;
   haisouApiKey: string | undefined;
+  searchMode?: "full" | "preview" | undefined;
 }): Promise<SearchProviderRegistry> {
   const registry = new SearchProviderRegistry({
     strategy: "parallel",
@@ -324,6 +327,7 @@ export async function createSearchProviderRegistry(input: {
         userBaseURL: input.resolvedPanSouBaseUrl,
         allowedTypes: input.allowedTypes,
         auth: input.panSouAuth,
+        mode: input.searchMode ?? "full",
         onSourceHealth: (healthy) => {
           void recordPanSouHealth(healthy, input.effectiveAccountId);
         },
@@ -349,6 +353,7 @@ export async function createSearchProviderRegistry(input: {
       provider: new HaisouResourceProvider({
         apiKey: input.haisouApiKey,
         allowedTypes: input.allowedTypes,
+        ...(input.searchMode === "preview" ? { timeoutMs: 3_500 } : {}),
       }),
     });
   }

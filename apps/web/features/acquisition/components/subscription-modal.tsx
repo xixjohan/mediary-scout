@@ -148,6 +148,7 @@ export function SubscriptionModal({
   const [preview, setPreview] = useState<PreviewOutcome | null>(null);
   const [previewProgress, setPreviewProgress] = useState<PreviewProgress | null>(null);
   const latestRequestRef = useRef(0);
+  const previewAbortRef = useRef<AbortController | null>(null);
   const touchedRef = useRef(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [throttleMs, setThrottleMs] = useState(0);
@@ -210,13 +211,32 @@ export function SubscriptionModal({
   }, [isOpen, tmdbId, mediaType]);
 
   const invalidatePreview = () => {
+    previewAbortRef.current?.abort();
+    previewAbortRef.current = null;
     setPreview(null);
     setPreviewProgress(null);
     setPreviewError(null);
     latestRequestRef.current += 1;
   };
 
+  useEffect(() => {
+    if (!isOpen) {
+      previewAbortRef.current?.abort();
+      previewAbortRef.current = null;
+    }
+    return () => {
+      previewAbortRef.current?.abort();
+      previewAbortRef.current = null;
+    };
+  }, [isOpen]);
+
+  const isPreviewAborted = (error: unknown, signal: AbortSignal): boolean =>
+    signal.aborted || (error instanceof Error && error.name === "AbortError");
+
   const runPreview = async (): Promise<boolean> => {
+    previewAbortRef.current?.abort();
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
     latestRequestRef.current += 1;
     const requestId = latestRequestRef.current;
     setPreview(null);
@@ -225,6 +245,7 @@ export function SubscriptionModal({
     try {
       const response = await fetch("/api/titles/subscription-policy/preview?stream=1", {
         method: "POST",
+        signal: controller.signal,
         headers: { "content-type": "application/json", accept: "application/x-ndjson, application/json" },
         body: JSON.stringify({
           tmdbId,
@@ -239,22 +260,25 @@ export function SubscriptionModal({
       const result = streamed
         ? await consumePreviewStream(response.body!, { onProgress: setPreviewProgress })
         : await readJsonPreview(response);
+      if (controller.signal.aborted || requestId !== latestRequestRef.current) return false;
       setPreviewProgress(null);
       if (result.outcome !== null) {
-        // 迟到的旧请求不许把结果贴到新表单下面（requestId 已经变化就作废）。
-        if (requestId !== latestRequestRef.current) return false;
         setPreview(result.outcome);
         setThrottleMs(0);
         return true;
       }
-      // 429 是「等一下」，不是「规则错了」：把倒计时窗口记下来，按钮在该窗口内禁用。
       if (result.retryAfterMs > 0) setThrottleMs(result.retryAfterMs);
       setPreviewError(result.failure ?? "预览失败，请重试");
       return false;
-    } catch {
+    } catch (error) {
+      if (isPreviewAborted(error, controller.signal)) return false;
       setPreviewProgress(null);
       setPreviewError("网络错误，预览未执行");
       return false;
+    } finally {
+      if (previewAbortRef.current === controller) {
+        previewAbortRef.current = null;
+      }
     }
   };
 

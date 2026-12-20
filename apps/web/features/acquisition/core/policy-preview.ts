@@ -50,6 +50,8 @@ export interface PreviewProgress {
   done: number;
   total: number;
   currentKeyword?: string;
+  matchedCount?: number;
+  foundCount?: number;
 }
 
 export type PreviewState =

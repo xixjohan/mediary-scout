@@ -21,7 +21,7 @@ import {
   resolveGlobalWorkspace,
 } from "../../../../lib/workflow-runtime";
 import { seriesTargetFor } from "../../../../lib/title-hub";
-import { resourceCache, resourceLimiter } from "./cache";
+import { buildSearchCacheKey, resourceCache, resourceLimiter } from "./cache";
 
 /**
  * POST /api/titles/resources — resource search (W2, batch 2 + enhancements).
@@ -369,17 +369,6 @@ function createResourceNdjsonStream(options: {
       "Cache-Control": "no-store",
     },
   });
-}
-function buildSearchCacheKey(
-  customKeyword?: string,
-  seasonNumber?: number,
-  episodeNumber?: number,
-): string | undefined {
-  const parts: string[] = [];
-  if (customKeyword) parts.push(customKeyword);
-  if (seasonNumber) parts.push(`s${seasonNumber}`);
-  if (episodeNumber) parts.push(`e${episodeNumber}`);
-  return parts.length > 0 ? parts.join(":") : undefined;
 }
 
 async function resolveDriveProvider(

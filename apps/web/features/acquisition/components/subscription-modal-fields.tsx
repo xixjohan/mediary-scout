@@ -598,6 +598,9 @@ function PreviewStatusCard({
           <span>
             正在检索 {previewProgress.done} / {previewProgress.total || "?"} 个关键词
             {previewProgress.currentKeyword ? `（当前：${previewProgress.currentKeyword}）` : ""}
+            {typeof previewProgress.foundCount === "number" && previewProgress.foundCount > 0
+              ? ` · 已发现 ${previewProgress.foundCount} 条，当前命中 ${previewProgress.matchedCount ?? 0} 条`
+              : ""}
           </span>
         ) : preview !== null && previewError === null ? (
           <span>

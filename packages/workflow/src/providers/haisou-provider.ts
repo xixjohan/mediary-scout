@@ -41,6 +41,8 @@ export interface HaisouResourceProviderOptions {
   allowedTypes?: readonly ResourceType[];
   fetchJson?: HaisouFetchJson;
   endpoint?: string;
+  /** Per-request timeout override in ms (defaults to 15s; preview uses a shorter deadline). */
+  timeoutMs?: number | undefined;
   now?: () => string;
 }
 
@@ -63,6 +65,7 @@ export class HaisouResourceProvider implements ResourceProvider {
   private readonly allowedTypes: readonly ResourceType[] | undefined;
   private readonly fetchJson: HaisouFetchJson;
   private readonly endpoint: string;
+  private readonly timeoutMs: number;
   private readonly now: () => string;
   /** UTC date (YYYY-MM-DD) on which we saw CREDITS_EXHAUSTED_CODE. Same-day
    *  searches short-circuit instead of hammering a source we know will refuse. */
@@ -73,6 +76,7 @@ export class HaisouResourceProvider implements ResourceProvider {
     this.allowedTypes = options.allowedTypes;
     this.fetchJson = options.fetchJson ?? defaultFetchJson;
     this.endpoint = options.endpoint ?? ENDPOINT;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.now = options.now ?? (() => new Date().toISOString());
   }
 
@@ -136,7 +140,7 @@ export class HaisouResourceProvider implements ResourceProvider {
           page: 1,
           pageSize: 100,
         }),
-        timeoutMs: DEFAULT_TIMEOUT_MS,
+        timeoutMs: this.timeoutMs,
       });
     } catch (error) {
       return emptySnapshot(snapshotId, keyword, this.now(), {
