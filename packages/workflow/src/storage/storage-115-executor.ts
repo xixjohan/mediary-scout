@@ -231,6 +231,14 @@ export class Pan115RiskControlError extends Error {
   }
 }
 
+function createSharedGuardState(minDelayMs: number, openReadDelayMs: number, now: () => number, sleep: (ms: number) => Promise<void>) {
+  return {
+    pacer: new LeakyBucketPacer({ intervalMs: minDelayMs, clock: now, sleep: (ms) => sleep(ms) }),
+    openReadPacer: new LeakyBucketPacer({ intervalMs: openReadDelayMs, clock: now, sleep: (ms) => sleep(ms) }),
+    circuitState: { reason: null as string | null },
+  };
+}
+
 export class Pan115ApiGuard {
   private readonly minDelayMs: number;
   private readonly openReadDelayMs: number;
@@ -243,36 +251,39 @@ export class Pan115ApiGuard {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly onEvent: (event: Pan115ApiGuardEvent) => void;
   /** 恒定间隔限速（任务单 S3.3）：minDelayMs 的权威执行者。 */
+  private readonly guardOptions: Pan115ApiGuardOptions;
   private readonly pacer: LeakyBucketPacer;
   /** Open API 只读列表专用限速器：免受 Cookie 1200ms 防封间隔拖累。 */
   private readonly openReadPacer: LeakyBucketPacer;
+  /** 盘级共享熔断态：forkForRun() 后的同盘任务仍共享风控熔断，仅隔离单任务调用预算。 */
+  private readonly circuitState: { reason: string | null };
   private callCount = 0;
   private cleanupDepth = 0;
-  private circuitOpenReason: string | null = null;
 
-  constructor(options: Pan115ApiGuardOptions = {}) {
+  constructor(
+    options: Pan115ApiGuardOptions = {},
+    shared?: { pacer: LeakyBucketPacer; openReadPacer: LeakyBucketPacer; circuitState: { reason: string | null } },
+  ) {
+    this.guardOptions = options;
     this.minDelayMs = options.minDelayMs ?? 0;
     this.openReadDelayMs = options.openReadDelayMs ?? this.minDelayMs;
     this.maxCallsPerOperation = options.maxCallsPerOperation ?? 80;
     this.transferReserveCalls = Math.max(0, options.transferReserveCalls ?? 0);
     this.harnessReserveCalls = Math.max(0, options.harnessReserveCalls ?? 0);
-    // Matches the client's paginated stitch cap (DEFAULT_MAX_LIST_TOTAL=1000): the
-    // client refuses dirs bigger than that, so a result above it is a real anomaly.
     this.maxListItemsPerResponse = options.maxListItemsPerResponse ?? 1000;
     this.riskMessagePatterns = options.riskMessagePatterns ?? DEFAULT_PAN115_RISK_PATTERNS;
     this.now = options.now ?? Date.now;
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
-    this.pacer = new LeakyBucketPacer({
-      intervalMs: this.minDelayMs,
-      clock: this.now,
-      sleep: (ms) => this.sleep(ms),
-    });
-    this.openReadPacer = new LeakyBucketPacer({
-      intervalMs: this.openReadDelayMs,
-      clock: this.now,
-      sleep: (ms) => this.sleep(ms),
-    });
+    const state = shared ?? createSharedGuardState(this.minDelayMs, this.openReadDelayMs, this.now, this.sleep);
+    this.pacer = state.pacer;
+    this.openReadPacer = state.openReadPacer;
+    this.circuitState = state.circuitState;
     this.onEvent = options.onEvent ?? (() => undefined);
+  }
+
+  /** 创建单任务隔离预算视图：共享底层双轨限速器与风控熔断器，但重置单任务 callCount=0。 */
+  forkForRun(): Pan115ApiGuard {
+    return new Pan115ApiGuard(this.guardOptions, { pacer: this.pacer, openReadPacer: this.openReadPacer, circuitState: this.circuitState });
   }
 
   /** Lifetime 115 API calls this guard has made — for per-step观测, not control. */
@@ -357,11 +368,11 @@ export class Pan115ApiGuard {
   }
 
   private assertCircuitClosed(operation: Pan115Operation): void {
-    if (!this.circuitOpenReason) {
+    if (!this.circuitState.reason) {
       return;
     }
     throw new Pan115RiskControlError(
-      `PAN115_RATE_LIMIT: circuit breaker open before ${operation}: ${this.circuitOpenReason}`,
+      `PAN115_RATE_LIMIT: circuit breaker open before ${operation}: ${this.circuitState.reason}`,
     );
   }
 
@@ -453,7 +464,7 @@ export class Pan115ApiGuard {
     reason: string,
     kind: Pan115ApiGuardEventKind = "risk_detected",
   ): never {
-    this.circuitOpenReason = reason;
+    this.circuitState.reason = reason;
     this.onEvent({
       kind,
       operation,
@@ -477,6 +488,7 @@ interface VideoFact {
 }
 
 export class Storage115Executor implements StorageExecutor {
+  private readonly executorOptions: Storage115ExecutorOptions;
   private readonly api: Pan115StorageApi;
   private readonly protectedDirectoryIds: Set<string>;
   private readonly writeScopeDirectoryIds: Set<string>;
@@ -496,6 +508,7 @@ export class Storage115Executor implements StorageExecutor {
   private nextTransferNumber = 1;
 
   constructor(options: Storage115ExecutorOptions) {
+    this.executorOptions = options;
     this.api = options.api;
     this.apiGuard = options.apiGuard ?? new Pan115ApiGuard(options.apiGuardOptions);
     this.protectedDirectoryIds = new Set(["0", ...(options.protectedDirectoryIds ?? [])]);
@@ -552,6 +565,11 @@ export class Storage115Executor implements StorageExecutor {
    *  read-back in this so they still run after the agent has been cut off. */
   async withCleanupBudget<T>(fn: () => Promise<T>): Promise<T> {
     return this.apiGuard.withCleanupBudget(fn);
+  }
+
+  /** 为单次巡检/获取任务派发独立调用预算的 executor，同时共享底层盘级限速器与风控熔断器。 */
+  forkForRun(): Storage115Executor {
+    return new Storage115Executor({ ...this.executorOptions, apiGuard: this.apiGuard.forkForRun() });
   }
 
   /** The TRANSFER call budget (hard limit minus the wrap-up reserve): where

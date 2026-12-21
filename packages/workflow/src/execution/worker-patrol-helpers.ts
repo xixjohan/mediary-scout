@@ -157,6 +157,8 @@ export async function evaluatePatrolScope(input: {
         titleName: state.title.title,
         missingCount,
         lastCheckedAt: policy?.lastTakenAt ?? null,
+        mediaType: state.title.type,
+        releaseDate: state.title.releaseDate ?? null,
         ...(activeStreak
           ? { consecutiveNoCoverage: activeStreak.count, lastNoCoverageAt: activeStreak.lastAt }
           : {}),
@@ -260,19 +262,28 @@ export async function syncSeasonMetadataSafe(input: {
 /**
  * 在单次巡检内按 (accountId, connectedStorageId) 记忆化 resolveAccountContext，
  * 避免同一账号同一网盘的多部剧重复查库/构建 executor 与 resourceProvider。
+ * 若解析出的 storage 支持 forkForRun()，则每次返回共享盘级限速/熔断但拥有独立
+ * 调用预算（callCount=0）的视图，防止单轮巡检跨作品耗尽 295 次额度导致后续作品连坐失败。
  */
 export function memoizeAccountContextResolver<T>(
   resolve: ((accountId: string, connectedStorageId?: string | null) => Promise<T>) | undefined,
 ): ((accountId: string, connectedStorageId?: string | null) => Promise<T>) | undefined {
   if (!resolve) return undefined;
   const contextCache = new Map<string, Promise<T>>();
-  return (accountId, connectedStorageId) => {
+  return async (accountId, connectedStorageId) => {
     const key = `${accountId}\u0000${connectedStorageId ?? ""}`;
     let cached = contextCache.get(key);
     if (!cached) {
       cached = resolve(accountId, connectedStorageId);
       contextCache.set(key, cached);
     }
-    return cached;
+    const resolved = await cached;
+    if (resolved && typeof resolved === "object" && "storage" in resolved) {
+      const storage = (resolved as { storage?: { forkForRun?: () => unknown } }).storage;
+      if (typeof storage?.forkForRun === "function") {
+        return { ...resolved, storage: storage.forkForRun() } as T;
+      }
+    }
+    return resolved;
   };
 }

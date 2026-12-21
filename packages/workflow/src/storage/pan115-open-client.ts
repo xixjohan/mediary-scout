@@ -291,12 +291,12 @@ export class Pan115OpenClient {
 
   /**
    * 确保 Access Token 处于有效状态。
-   * 当 Token 已经过期或距离过期少于 5 分钟 (300 秒) 时，利用 SingleFlight 请求合并自动换票。
+   * 当 Token 已经过期或距离过期少于 minValidityMs (默认 5 分钟) 时，利用 SingleFlight 请求合并自动换票。
    */
-  async ensureValidToken(): Promise<string> {
-    const bufferMs = 5 * 60 * 1000;
+  async ensureValidToken(minValidityMs = 5 * 60 * 1000): Promise<string> {
+    const bufferMs = Math.max(0, minValidityMs);
     const hasValidAccessToken = (credentials = this.credentials) =>
-      Boolean(credentials.accessToken) && credentials.expiresAt > Date.now() + bufferMs;
+      this.hasValidAccessToken(credentials, bufferMs);
 
     if (hasValidAccessToken() && !this.pendingCredentialsPersist) {
       return this.credentials.accessToken;
@@ -318,7 +318,7 @@ export class Pan115OpenClient {
       const refreshIfNeeded = async (credentials: Pan115OpenOAuthCredentials) => {
         this.credentials = { ...credentials };
         if (hasValidAccessToken()) return { ...this.credentials };
-        return this.refreshCredentialsFromCurrentToken();
+        return this.refreshCredentialsFromCurrentToken(bufferMs);
       };
       const nextCredentials = this.coordinateTokenRefresh
         ? await this.coordinateTokenRefresh(refreshIfNeeded)
@@ -332,7 +332,7 @@ export class Pan115OpenClient {
     });
   }
 
-  private async refreshCredentialsFromCurrentToken(): Promise<Pan115OpenOAuthCredentials> {
+  private async refreshCredentialsFromCurrentToken(bufferMs = 5 * 60 * 1000): Promise<Pan115OpenOAuthCredentials> {
     let catchUpCount = 0;
     do {
       const refreshToken = this.credentials.refreshToken;
@@ -353,16 +353,16 @@ export class Pan115OpenClient {
       };
       await this.persistCurrentCredentials();
       catchUpCount++;
-    } while (!this.hasValidAccessToken(this.credentials) && catchUpCount < 4);
+    } while (!this.hasValidAccessToken(this.credentials, bufferMs) && catchUpCount < 4);
 
-    if (!this.hasValidAccessToken(this.credentials)) {
+    if (!this.hasValidAccessToken(this.credentials, bufferMs)) {
       throw new Pan115OpenAuthError(504, "Unable to catch up with the current refresh-token rotation", false);
     }
     return { ...this.credentials };
   }
 
-  private hasValidAccessToken(credentials: Pan115OpenOAuthCredentials): boolean {
-    return Boolean(credentials.accessToken) && credentials.expiresAt > Date.now() + 5 * 60 * 1000;
+  private hasValidAccessToken(credentials: Pan115OpenOAuthCredentials, bufferMs = 5 * 60 * 1000): boolean {
+    return Boolean(credentials.accessToken) && credentials.expiresAt > Date.now() + bufferMs;
   }
 
   private async persistCurrentCredentials(): Promise<void> {
@@ -671,23 +671,16 @@ export class Pan115OpenClient {
    * 官方入参规范: urls (链接字符串，多条以 \n 分隔), wp_path_id (目标保存目录ID)
    */
   async addOfflineTask(input: { url: string; directoryId: string }): Promise<Pan115ActionResult> {
-    const body = new URLSearchParams();
-    body.set("urls", input.url.trim());
-    body.set("wp_path_id", String(input.directoryId || "0"));
-    // 冗余字段兼容
-    body.set("url", input.url.trim());
-    body.set("savepath", String(input.directoryId || "0"));
-
-    const res = await this.request<any>(PAN115_OPEN_ENDPOINTS.OFFLINE_ADD_URLS, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body,
-    });
-
-    return {
-      ok: true,
-      message: String(res?.message || res?.msg || ""),
-    };
+    const body = new URLSearchParams({ urls: input.url.trim(), wp_path_id: String(input.directoryId || "0"), url: input.url.trim(), savepath: String(input.directoryId || "0") });
+    try {
+      const res = await this.request<any>(PAN115_OPEN_ENDPOINTS.OFFLINE_ADD_URLS, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body });
+      return { ok: true, message: String(res?.message || res?.msg || "") };
+    } catch (err) {
+      if (err instanceof Pan115OpenAuthError && (err.code === 10008 || err.message.includes("任务已存在") || err.message.includes("重复的链接地址"))) {
+        return { ok: true, alreadyTransferred: true, message: err.message || "任务已存在" };
+      }
+      throw err;
+    }
   }
 
   /**
@@ -696,14 +689,8 @@ export class Pan115OpenClient {
   async removeOfflineTask(input: { infoHashes: string[] }): Promise<Pan115ActionResult> {
     for (const hash of input.infoHashes) {
       if (!hash) continue;
-      const body = new URLSearchParams();
-      body.set("info_hash", hash);
-      body.set("del_source_file", "0");
-      await this.request(PAN115_OPEN_ENDPOINTS.OFFLINE_DEL_TASK, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body,
-      });
+      const body = new URLSearchParams({ info_hash: hash, del_source_file: "0" });
+      await this.request(PAN115_OPEN_ENDPOINTS.OFFLINE_DEL_TASK, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body });
     }
     return { ok: true, message: "" };
   }

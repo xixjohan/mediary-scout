@@ -1063,6 +1063,15 @@ async function patrolMovie(args: {
       }
       result = await runOnce();
     }
+    await recordPatrolNoCoverageOutcome({
+      repository: input.repository,
+      accountId: state.accountId,
+      seasonId: state.season.id,
+      connectedStorageId: state.connectedStorageId,
+      status: result.status,
+      latestAiredEpisode: state.season.latestAiredEpisode,
+      now: now(),
+    });
     return {
       trackedSeasonId: state.season.id,
       status: "ran",

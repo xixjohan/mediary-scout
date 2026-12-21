@@ -49,7 +49,10 @@ export interface StagingJanitorDrive {
   /** Optional library root CID (e.g. `Mediary Scout`); resolves `.staging` child lazily when `stagingRootCid` is absent. */
   libraryRootCid?: string | null;
   executor: Partial<
-    Pick<StorageExecutor, "listChildDirectories" | "listTree" | "listSubdirectories" | "removeDirectory" | "removeDirectories">
+    Pick<
+      StorageExecutor,
+      "listChildDirectories" | "listTree" | "listSubdirectories" | "removeDirectory" | "removeDirectories" | "apiCallCount" | "apiCallBudget"
+    >
   >;
 }
 
@@ -98,7 +101,10 @@ function subdirectorySitsAtDepthLimit(path: string): boolean {
 }
 
 type CapableExecutor = Pick<StorageExecutor, "listChildDirectories" | "listTree" | "removeDirectory"> &
-  Partial<Pick<StorageExecutor, "listSubdirectories" | "removeDirectories">>;
+  Partial<Pick<StorageExecutor, "listSubdirectories" | "removeDirectories" | "apiCallCount" | "apiCallBudget">>;
+
+/** 留出单部剧扫尾所需的最小调用裕度，触达后主动保存游标让出，下轮续扫，避免撞破 295 次硬墙。 */
+const JANITOR_BUDGET_HEADROOM_CALLS = 40;
 
 function canSweep(executor: StagingJanitorDrive["executor"]): executor is CapableExecutor {
   return (
@@ -177,9 +183,10 @@ async function sweepDrive(
   removedUntracked: number;
   skippedUnmatched: number;
   held: boolean;
+  yieldedForBudget: boolean;
 }> {
   if (drive.status !== "active" || !canSweep(drive.executor)) {
-    return { removed: 0, queued: 0, notRemoved: 0, skippedDeep: 0, removedUntracked: 0, skippedUnmatched: 0, held: false };
+    return { removed: 0, queued: 0, notRemoved: 0, skippedDeep: 0, removedUntracked: 0, skippedUnmatched: 0, held: false, yieldedForBudget: false };
   }
   const executor = drive.executor;
   const pace = drivePacer(drive.provider, clock);
@@ -258,12 +265,22 @@ async function sweepDrive(
   const startedFromSavedCursor = cursorIndex >= 0;
 
   let held = false;
+  let yieldedForBudget = false;
   for (let index = start; index < shows.length; index += 1) {
     const show = shows[index]!;
     // An update is about to replace this process: stop before the next show's deletes,
     // and resume from this show on the next sweep.
     if (mayStartRun && !mayStartRun()) {
       held = true;
+      await repository.setAccountSetting(drive.accountId, cursorKey(drive.storageId), show.id);
+      break;
+    }
+    if (
+      typeof executor.apiCallCount === "function" &&
+      typeof executor.apiCallBudget === "function" &&
+      executor.apiCallCount() >= Math.max(1, executor.apiCallBudget() - JANITOR_BUDGET_HEADROOM_CALLS)
+    ) {
+      yieldedForBudget = true;
       await repository.setAccountSetting(drive.accountId, cursorKey(drive.storageId), show.id);
       break;
     }
@@ -393,8 +410,8 @@ async function sweepDrive(
     }
   }
 
-  if (!held) await repository.setAccountSetting(drive.accountId, cursorKey(drive.storageId), "");
-  return { removed, queued, notRemoved, skippedDeep, removedUntracked, skippedUnmatched, held };
+  if (!held && !yieldedForBudget) await repository.setAccountSetting(drive.accountId, cursorKey(drive.storageId), "");
+  return { removed, queued, notRemoved, skippedDeep, removedUntracked, skippedUnmatched, held, yieldedForBudget };
 }
 
 /**
@@ -435,8 +452,9 @@ export async function sweepOrphanStagingDirs(input: {
       const untracked = counts.removedUntracked > 0 ? `, removed ${counts.removedUntracked} untracked` : "";
       const unmatched = counts.skippedUnmatched > 0 ? `, skipped ${counts.skippedUnmatched} unmatched` : "";
       const deep = counts.skippedDeep > 0 ? `, skipped ${counts.skippedDeep} deep` : "";
+      const paused = counts.yieldedForBudget ? ", paused at cursor (budget headroom, resumes next sweep)" : "";
       log(
-        `[patrol] staging janitor ${drive.storageId}: ${removal}, queued ${counts.queued} recovery${untracked}${unmatched}${deep}`,
+        `[patrol] staging janitor ${drive.storageId}: ${removal}, queued ${counts.queued} recovery${untracked}${unmatched}${deep}${paused}`,
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

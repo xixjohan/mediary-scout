@@ -80,6 +80,10 @@ export interface StorageExecutor {
   /** Run `fn` on the harness cleanup reserve. Executors without a per-run budget
    *  omit it; withStagingCleanup uses it when present. */
   withCleanupBudget?<T>(fn: () => Promise<T>): Promise<T>;
+  /** Fork a run-scoped executor that shares drive-level rate limiting and circuit-breaker
+   *  state while resetting per-run call budgets (`callCount = 0`). Prevents one patrol
+   *  sweep from exhausting a shared 300-call guard across multiple titles. */
+  forkForRun?(): StorageExecutor;
   /** Subtitle direct-link landing. Submits the http url as a drive offline task
    *  and confirms the named file landed via listTree (NOT listVideoFiles —
    *  subtitle extensions are invisible to that path). Optional AND the

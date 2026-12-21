@@ -272,13 +272,13 @@ export async function runAcquisitionV2(request: RunAcquisitionV2Request): Promis
   // A user replace run reads the rejected list strictly (fail closed): its whole point
   // is that a rejected source never comes back. Ordinary runs read it best-effort.
   const strictRejected = request.userRequest !== undefined;
-  // Wrapping HERE (not at the call site) is what makes the pre-warm and every agent
-  // searchResources go through the same filter — they all funnel through this adapter.
-  const searchProvider = request.jevJudge
+  // Cheap-First 漏斗：将 JevPrefilterProvider 注入 RealResourceProviderV2 内部，
+  // 保证死链、用户拒绝、作品身份与订阅策略的 0ms 确定性过滤先于 Jev LLM 精筛执行。
+  const jevPrefilter = request.jevJudge
     ? new JevPrefilterProvider({ inner: request.provider, target: jevTargetOf(request.target), judge: request.jevJudge })
-    : request.provider;
+    : undefined;
   const provider = new RealResourceProviderV2({
-    provider: searchProvider,
+    provider: request.provider,
     registry,
     workflowRunId: request.workflowRunId,
     ...(request.deadLinkStore ? { deadLinkStore: request.deadLinkStore } : {}),
@@ -287,6 +287,7 @@ export async function runAcquisitionV2(request: RunAcquisitionV2Request): Promis
     ...(rejectedSource ? { rejectedResources: { list: () => listRejected(), ...(strictRejected ? { strict: true } : {}) } } : {}),
     ...(linkNotes.size > 0 ? { linkHistory: linkNotes } : {}),
     ...(request.policyFilter ? { policyFilter: request.policyFilter } : {}),
+    ...(jevPrefilter ? { prefilter: jevPrefilter } : {}),
   });
   const storage = new RealStorageV2({
     executor: request.executor,

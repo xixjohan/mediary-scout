@@ -52,6 +52,10 @@ export interface PatrolCandidate {
   consecutiveNoCoverage?: number;
   /** ISO timestamp of the latest `no_coverage` patrol run. */
   lastNoCoverageAt?: string | null;
+  /** 作品类型（用于电影院线窗口期分级退避）。 */
+  mediaType?: "movie" | "tv" | "anime";
+  /** 上映/首播日期 YYYY-MM-DD（用于电影院线窗口期判定）。 */
+  releaseDate?: string | null;
 }
 
 /**
@@ -71,15 +75,40 @@ export type NoCoverageCategory =
   | "no_source";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** 电影院线上映至数字流媒体发行前的典型空窗期（45 天，参考 Radarr Minimum Availability）。 */
+const MOVIE_THEATRICAL_WINDOW_MS = 45 * DAY_MS;
+
+function isWithinMovieTheatricalWindow(
+  mediaType: "movie" | "tv" | "anime" | undefined,
+  releaseDate: string | null | undefined,
+  now: string | undefined,
+): boolean {
+  if (mediaType !== "movie" || !releaseDate || !now) return false;
+  const releaseMs = Date.parse(releaseDate);
+  const nowMs = Date.parse(now);
+  if (!Number.isFinite(releaseMs) || !Number.isFinite(nowMs)) return false;
+  const ageMs = nowMs - releaseMs;
+  return ageMs >= 0 && ageMs < MOVIE_THEATRICAL_WINDOW_MS;
+}
 
 /**
  * 连续 `no_coverage` 退避策略（对齐 Sonarr/Radarr 退避思路）：
- * - 0~2 次：0（每天正常巡检，刚播新集能及时跟上）
- * - 3~5 次：2 天一次
- * - 6 次及以上：7 天一次（避免冷门无源老番天天消耗 LLM/PanSou/115 额度）
+ * - 电影院线窗口期（上映 <45 天）：1~2 次未命中即降频为 3 天一次，3 次及以上 7 天一次；
+ * - 常规剧集/老片：0~2 次每天巡检，3~5 次 2 天一次，6 次及以上 7 天一次。
  */
-export function computeNoCoverageBackoffMs(consecutiveNoCoverage: number): number {
-  if (!Number.isFinite(consecutiveNoCoverage) || consecutiveNoCoverage <= 2) return 0;
+export function computeNoCoverageBackoffMs(
+  consecutiveNoCoverage: number,
+  options?: {
+    mediaType?: "movie" | "tv" | "anime" | undefined;
+    releaseDate?: string | null | undefined;
+    now?: string | undefined;
+  },
+): number {
+  if (!Number.isFinite(consecutiveNoCoverage) || consecutiveNoCoverage <= 0) return 0;
+  if (isWithinMovieTheatricalWindow(options?.mediaType, options?.releaseDate, options?.now)) {
+    return consecutiveNoCoverage <= 2 ? 3 * DAY_MS : 7 * DAY_MS;
+  }
+  if (consecutiveNoCoverage <= 2) return 0;
   if (consecutiveNoCoverage <= 5) return 2 * DAY_MS;
   return 7 * DAY_MS;
 }
@@ -87,9 +116,15 @@ export function computeNoCoverageBackoffMs(consecutiveNoCoverage: number): numbe
 export function isInNoCoverageBackoff(input: {
   consecutiveNoCoverage?: number | undefined;
   lastNoCoverageAt?: string | null | undefined;
+  mediaType?: "movie" | "tv" | "anime" | undefined;
+  releaseDate?: string | null | undefined;
   now: string;
 }): boolean {
-  const backoffMs = computeNoCoverageBackoffMs(input.consecutiveNoCoverage ?? 0);
+  const backoffMs = computeNoCoverageBackoffMs(input.consecutiveNoCoverage ?? 0, {
+    mediaType: input.mediaType,
+    releaseDate: input.releaseDate,
+    now: input.now,
+  });
   if (backoffMs <= 0 || !input.lastNoCoverageAt) return false;
   const lastMs = Date.parse(input.lastNoCoverageAt);
   const nowMs = Date.parse(input.now);
@@ -196,10 +231,18 @@ async function evaluatePatrolCandidate(
     isInNoCoverageBackoff({
       consecutiveNoCoverage: candidate.consecutiveNoCoverage,
       lastNoCoverageAt: candidate.lastNoCoverageAt,
+      mediaType: candidate.mediaType,
+      releaseDate: candidate.releaseDate,
       now: input.now,
     })
   ) {
-    const days = Math.round(computeNoCoverageBackoffMs(candidate.consecutiveNoCoverage ?? 0) / DAY_MS);
+    const days = Math.round(
+      computeNoCoverageBackoffMs(candidate.consecutiveNoCoverage ?? 0, {
+        mediaType: candidate.mediaType,
+        releaseDate: candidate.releaseDate,
+        now: input.now,
+      }) / DAY_MS,
+    );
     return {
       skip: {
         accountId: candidate.accountId,

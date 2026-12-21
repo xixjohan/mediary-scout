@@ -151,9 +151,9 @@ describe("runPan115TokenKeepAlive", () => {
     expect(mockEnsureValidToken).not.toHaveBeenCalled();
   });
 
-  it("skips tokens with more than 15 minutes remaining", async () => {
+  it("skips tokens with more than 25 minutes remaining", async () => {
     mockListConnectedStorages.mockResolvedValue([
-      makeStorage({ expiresAt: NOW + 16 * 60 * 1000 }), // 16 min left — above threshold
+      makeStorage({ expiresAt: NOW + 26 * 60 * 1000 }), // 26 min left — above 25m threshold
     ]);
     const result = await runPan115TokenKeepAlive("account-1");
     expect(result.refreshed).toBe(0);
@@ -164,15 +164,16 @@ describe("runPan115TokenKeepAlive", () => {
   // Refresh triggered
   // -------------------------------------------------------------------------
 
-  it("refreshes a token expiring within 15 minutes", async () => {
+  it("refreshes a token expiring within 25 minutes and passes proactive window", async () => {
     mockListConnectedStorages.mockResolvedValue([
-      makeStorage({ expiresAt: NOW + 10 * 60 * 1000 }), // 10 min left
+      makeStorage({ expiresAt: NOW + 15 * 60 * 1000 }), // 15 min left — inside 25m threshold
     ]);
     const result = await runPan115TokenKeepAlive("account-1");
     expect(result.refreshed).toBe(1);
     expect(result.failed).toBe(0);
     expect(result.fatal).toBe(0);
     expect(mockEnsureValidToken).toHaveBeenCalledOnce();
+    expect(mockEnsureValidToken).toHaveBeenCalledWith(25 * 60 * 1000);
   });
 
   it("refreshes an already-expired token", async () => {

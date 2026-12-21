@@ -31,14 +31,15 @@ import {
 } from "../features/storage-drives/application/drive-service";
 import { getWorkflowRepository } from "../composition/runtime-container";
 
-/** access_token 有效期少于此值时触发主动刷新（提前 15 分钟，降低重启即旋转的概率） */
-const PROACTIVE_REFRESH_THRESHOLD_MS = 15 * 60 * 1000;
+/** access_token 有效期少于此值时触发主动刷新（提前 25 分钟，严格大于防抖间隔，杜绝过期空窗） */
+const PROACTIVE_REFRESH_THRESHOLD_MS = 25 * 60 * 1000;
 
 /**
  * 同一 storage 两次成功刷新之间的最短间隔（内存防抖）。
- * background-worker 每 3 秒 tick 一次，此防抖保证不会每次 tick 都检查刷新。
+ * background-worker 每 3 秒 tick 一次，此防抖保证不会每次 tick 都检查刷新；
+ * 严格小于 PROACTIVE_REFRESH_THRESHOLD_MS，确保即使偶发跳过一次仍可在过期前完成轮换。
  */
-const MIN_REFRESH_INTERVAL_MS = 20 * 60 * 1000; // 20 分钟
+const MIN_REFRESH_INTERVAL_MS = 10 * 60 * 1000; // 10 分钟
 
 /**
  * 刷新失败（无论瞬态还是致命）后的冷却期。
@@ -107,13 +108,17 @@ async function refreshStorageToken(
   const minutesLeft = Math.round((expiresAt - now) / 60_000);
   try {
     const client = getOrCreateKeepAliveClient(accountId, storage.id, credentials);
-    await client.ensureValidToken();
+    const before = client.getCredentials();
+    const nextToken = await client.ensureValidToken(PROACTIVE_REFRESH_THRESHOLD_MS);
+    const after = client.getCredentials();
     lastRefreshedAt.set(storage.id, Date.now());
-    result.refreshed++;
-    console.log(
-      `[token-keepalive] 115 Open OAuth for ${storage.id} refreshed proactively` +
-        (minutesLeft <= 0 ? " (was already expired)" : ` (${minutesLeft} min left)`),
-    );
+    if (after.expiresAt > before.expiresAt || nextToken !== before.accessToken) {
+      result.refreshed++;
+      console.log(
+        `[token-keepalive] 115 Open OAuth for ${storage.id} refreshed proactively` +
+          (minutesLeft <= 0 ? " (was already expired)" : ` (${minutesLeft} min left)`),
+      );
+    }
   } catch (err) {
     const isFatal = err instanceof Pan115OpenAuthError && err.isFatal;
     if (isFatal) {

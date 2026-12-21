@@ -21,6 +21,12 @@ function countPolicyRejection(filter: RealResourceProviderV2Options["policyFilte
   counts[reason] = (counts[reason] ?? 0) + 1;
 }
 
+function logFilterDrops(keyword: string, deadDropped: number, policyDropped: number, rejectedDropped: number): void {
+  if (deadDropped > 0) console.log(`[dead-link] filtered ${deadDropped} known-dead candidate(s) from search ${JSON.stringify(keyword)}`);
+  if (policyDropped > 0) console.log(`[policy] filtered ${policyDropped} candidate(s) not matching the work's strategy in search ${JSON.stringify(keyword)}`);
+  if (rejectedDropped > 0) console.log(`[user-message] filtered ${rejectedDropped} user-rejected candidate(s) from search ${JSON.stringify(keyword)}`);
+}
+
 /**
  * Phase 6 — the real PanSou provider as a ResourceProviderV2. It runs the real
  * search, records each candidate's full payload in the shared registry (so the
@@ -69,6 +75,11 @@ export interface RealResourceProviderV2Options {
    *  design, so the whole policy filter silently stops filtering. Matching the domain
    *  type exactly is what lets the compiler catch that. */
   policyFilter?: { accept: (candidate: PolicyResource) => boolean; rejectReason?: (candidate: PolicyResource) => string | null; rank?: (candidate: PolicyResource) => number };
+  /** Cheap-first LLM semantic prefilter (Jev): executed AFTER dead-link, user-rejection,
+   *  and deterministic policy filtering so eliminated candidates never burn LLM tokens. */
+  prefilter?: {
+    filterSnapshot: (snapshot: ResourceSnapshot, keyword?: string) => Promise<ResourceSnapshot>;
+  };
 }
 
 export class RealResourceProviderV2 implements ResourceProviderV2 {
@@ -79,6 +90,7 @@ export class RealResourceProviderV2 implements ResourceProviderV2 {
   private readonly rejectedResources: RealResourceProviderV2Options["rejectedResources"];
   private readonly linkHistory: ReadonlyMap<string, string> | undefined;
   private readonly policyFilter: RealResourceProviderV2Options["policyFilter"];
+  private readonly prefilter: RealResourceProviderV2Options["prefilter"];
   private readonly observedSnapshots = new Map<string, ResourceSnapshot>();
   private readonly searchEvents: AuditEvent[] = [];
 
@@ -95,6 +107,7 @@ export class RealResourceProviderV2 implements ResourceProviderV2 {
     this.rejectedResources = options.rejectedResources;
     this.linkHistory = options.linkHistory;
     this.policyFilter = options.policyFilter;
+    this.prefilter = options.prefilter;
   }
 
   /** The domain snapshots observed this run (deduped by id — content-addressed
@@ -118,26 +131,41 @@ export class RealResourceProviderV2 implements ResourceProviderV2 {
     }
   }
 
-  async search(keyword: string): Promise<ResourceSnapshotV2> {
-    const snapshot = await this.searchSource(keyword);
-    // A dead-link read error fails the search. Filtering nothing instead would show
-    // every link already proven dead — and let the agent transfer it again. Only the
-    // rejected list below fails open (best effort by design).
-    const deadKeys = this.deadLinkStore ? new Set(await this.deadLinkStore.listDeadLinkKeys()) : new Set<string>();
-    const rejected = await this.readRejected();
-    const rejectedKeys = new Set(rejected.map((r) => r.linkKey).filter((k): k is string => k !== null));
+  private async applyPrefilterStage(
+    snapshot: ResourceSnapshot,
+    kept: ResourceSnapshot["candidates"],
+    keyword: string,
+  ): Promise<{ kept: ResourceSnapshot["candidates"]; prefilter: ResourceSnapshot["prefilter"] }> {
+    if (this.prefilter && kept.length > 0) {
+      const prefiltered = await this.prefilter.filterSnapshot({ ...snapshot, candidates: kept }, keyword);
+      return { kept: prefiltered.candidates, prefilter: prefiltered.prefilter };
+    }
+    return { kept, prefilter: snapshot.prefilter };
+  }
+
+  private filterCandidatesDeterministically(
+    candidates: ResourceSnapshot["candidates"],
+    deadKeys: ReadonlySet<string>,
+    rejected: ReadonlyArray<{ linkKey: string | null; label: string; sizeBytes: number | null }>,
+    rejectedKeys: ReadonlySet<string>,
+  ): {
+    kept: ResourceSnapshot["candidates"];
+    deadDropped: number;
+    rejectedDropped: number;
+    policyDropped: number;
+    policyReasons: Record<string, number>;
+  } {
     let deadDropped = 0;
     let rejectedDropped = 0;
     let policyDropped = 0;
     const policyReasons: Record<string, number> = {};
-    const kept = snapshot.candidates.filter((candidate) => {
+    const kept = candidates.filter((candidate) => {
       const url = String(candidate.providerPayload?.["url"] ?? "");
       const identity = deadLinkKey(url);
       if (identity && deadKeys.has(identity.key)) {
         deadDropped++;
         return false;
       }
-      // A rejection follows every drive's share links, not only the ones dead-link tracking keys.
       const linkKey = resourceLinkKey(url);
       if (
         (linkKey !== null && rejectedKeys.has(linkKey)) ||
@@ -146,21 +174,27 @@ export class RealResourceProviderV2 implements ResourceProviderV2 {
         rejectedDropped++;
         return false;
       }
-      // Batch 5: the subscription strategy. Dropped here, not filtered by the agent —
-      // a policy the agent has to remember to apply is a policy that gets forgotten on
-      // the one search that matters.
-      if (this.policyFilter !== undefined) {
-        // A candidate carries no episodeCode of its own — the episode is in its title,
-        // which `matchPolicy` parses (see subscription-policy.resourceEpisodes). Passing
-        // null rather than a parsed value keeps the parsing in ONE place.
-        if (!this.policyFilter.accept({ name: candidate.title, episodeCode: null })) {
-          policyDropped++;
-          countPolicyRejection(this.policyFilter, candidate.title, policyReasons);
-          return false;
-        }
+      if (this.policyFilter !== undefined && !this.policyFilter.accept({ name: candidate.title, episodeCode: null })) {
+        policyDropped++;
+        countPolicyRejection(this.policyFilter, candidate.title, policyReasons);
+        return false;
       }
       return true;
     });
+    return { kept, deadDropped, rejectedDropped, policyDropped, policyReasons };
+  }
+
+  async search(keyword: string): Promise<ResourceSnapshotV2> {
+    const snapshot = await this.searchSource(keyword);
+    const deadKeys = this.deadLinkStore ? new Set(await this.deadLinkStore.listDeadLinkKeys()) : new Set<string>();
+    const rejected = await this.readRejected();
+    const rejectedKeys = new Set(rejected.map((r) => r.linkKey).filter((k): k is string => k !== null));
+    const deterministic = this.filterCandidatesDeterministically(snapshot.candidates, deadKeys, rejected, rejectedKeys);
+    const { deadDropped, rejectedDropped, policyDropped, policyReasons } = deterministic;
+    // Cheap-First 漏斗：仅对确定性规则存活候选再调用 Jev LLM 精筛；归零时直接跳过 LLM（0 Token）。
+    const prefilterStage = await this.applyPrefilterStage(snapshot, deterministic.kept, keyword);
+    const kept = prefilterStage.kept;
+    const effectivePrefilter = prefilterStage.prefilter;
     const filterSummary = { inputCount: snapshot.candidates.length, keptCount: kept.length,
       deadLinkDropped: deadDropped, userRejectedDropped: rejectedDropped, policyDropped, policyReasons };
     this.searchEvents.push(filterAuditEvent(snapshot, keyword, filterSummary));
@@ -170,15 +204,7 @@ export class RealResourceProviderV2 implements ResourceProviderV2 {
         a.index - b.index,
       );
     }
-    if (deadDropped > 0) {
-      console.log(`[dead-link] filtered ${deadDropped} known-dead candidate(s) from search ${JSON.stringify(keyword)}`);
-    }
-    if (policyDropped > 0) {
-      console.log(`[policy] filtered ${policyDropped} candidate(s) not matching the work's strategy in search ${JSON.stringify(keyword)}`);
-    }
-    if (rejectedDropped > 0) {
-      console.log(`[user-message] filtered ${rejectedDropped} user-rejected candidate(s) from search ${JSON.stringify(keyword)}`);
-    }
+    logFilterDrops(keyword, deadDropped, policyDropped, rejectedDropped);
     // Persist the UNION of every candidate ever observed under this snapshot id,
     // not just this call's filtered view: a candidate the agent already transferred
     // in an earlier search must stay in the persisted snapshot even if a later
@@ -190,7 +216,11 @@ export class RealResourceProviderV2 implements ResourceProviderV2 {
     const merged = prior
       ? [...new Map([...prior.candidates, ...kept].map((c) => [c.id, c])).values()].sort((a, b) => a.index - b.index)
       : kept;
-    this.observedSnapshots.set(snapshot.id, { ...snapshot, candidates: merged });
+    this.observedSnapshots.set(snapshot.id, {
+      ...snapshot,
+      ...(effectivePrefilter ? { prefilter: effectivePrefilter } : {}),
+      candidates: merged,
+    });
     let snapshotAlias = this.snapshotAliases.get(snapshot.id);
     if (snapshotAlias === undefined) {
       snapshotAlias = `s${this.snapshotAliases.size + 1}`;
@@ -224,10 +254,10 @@ export class RealResourceProviderV2 implements ResourceProviderV2 {
       ...(snapshot.sourceHealth ? { sourceHealth: snapshot.sourceHealth } : {}),
       // Same boundary that once dropped sourceHealth for 6 days — carry the scores
       // through explicitly; without this the ⚠ 相关度存疑 flag can never reach the agent.
-      ...(snapshot.prefilter?.status === "applied"
+      ...(effectivePrefilter?.status === "applied"
         ? {
             prefilterScores: Object.fromEntries(
-              Object.entries(snapshot.prefilter.scores).flatMap(([id, score]) => {
+              Object.entries(effectivePrefilter.scores).flatMap(([id, score]) => {
                 if (!keptIds.has(id)) return [];
                 const alias = aliasOf.get(id);
                 return alias === undefined ? [] : [[alias, score]];
@@ -235,7 +265,7 @@ export class RealResourceProviderV2 implements ResourceProviderV2 {
             ),
             // Adult-content drops count too: an all-porn result must still read as
             // "the system removed some", never as an empty search.
-            prefilterDropped: snapshot.prefilter.dropped.length + (snapshot.prefilter.nsfwDropped?.length ?? 0),
+            prefilterDropped: effectivePrefilter.dropped.length + (effectivePrefilter.nsfwDropped?.length ?? 0),
           }
         : {}),
     };

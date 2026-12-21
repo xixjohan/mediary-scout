@@ -85,10 +85,15 @@ export class JevPrefilterProvider implements ResourceProvider {
       this.log(`[jev-prefilter] ${JSON.stringify(input.keyword)} source search failed (${name}) — judge not called, error rethrown`);
       throw error;
     }
+    return this.filterSnapshot(snapshot, input.keyword);
+  }
+
+  /** 对已获取（或已完成确定性规则预筛）的候选快照执行 Jev 语义精筛。 */
+  async filterSnapshot(snapshot: ResourceSnapshot, keyword = snapshot.keyword): Promise<ResourceSnapshot> {
     // Every search leaves one [jev-prefilter] line — these two, and a source failure
     // above — so the audit trail can tell "the judge was not needed" from "nothing was logged".
     if (snapshot.candidates.length === 0) {
-      this.log(`[jev-prefilter] ${JSON.stringify(input.keyword)} skipped: 0 candidates`);
+      this.log(`[jev-prefilter] ${JSON.stringify(keyword)} skipped: 0 candidates`);
       return snapshot;
     }
     const judgeable = snapshot.candidates.filter((c) => !isTitleless(c.title));
@@ -96,7 +101,7 @@ export class JevPrefilterProvider implements ResourceProvider {
     if (judgeable.length === 0) {
       // Nothing to judge (every candidate is title-less): not attempted, nothing dropped.
       // Outside the try: it cannot throw, so a "skipped" here is never a masked failure.
-      this.log(`[jev-prefilter] ${JSON.stringify(input.keyword)} skipped: no judgeable candidates (${snapshot.candidates.length} title-less)`);
+      this.log(`[jev-prefilter] ${JSON.stringify(keyword)} skipped: no judgeable candidates (${snapshot.candidates.length} title-less)`);
       return { ...snapshot, prefilter: { provider: "jev", model: JEV_MODEL, status: "skipped", reason: "no judgeable candidates", scores: {}, dropped: [], thresholds, durationMs: 0 } };
     }
     // Circuit breaker. Checked after the "nothing judgeable" branch so that case keeps
@@ -105,7 +110,7 @@ export class JevPrefilterProvider implements ResourceProvider {
     // an open circuit can never be the thing that drops a candidate.
     if (this.consecutiveFailures >= this.maxConsecutiveFailures) {
       const reason = `circuit-open: ${this.consecutiveFailures} consecutive judge failures`;
-      this.log(`[jev-prefilter] ${JSON.stringify(input.keyword)} circuit open (${this.consecutiveFailures} consecutive failures) — skipping judge for the rest of this run`);
+      this.log(`[jev-prefilter] ${JSON.stringify(keyword)} circuit open (${this.consecutiveFailures} consecutive failures) — skipping judge for the rest of this run`);
       return { ...snapshot, prefilter: { provider: "jev", model: JEV_MODEL, status: "failed", reason, scores: {}, dropped: [], thresholds, durationMs: 0 } };
     }
     // The title-less guarantee is enforced by this set, not by the judge behaving: an
@@ -176,13 +181,13 @@ export class JevPrefilterProvider implements ResourceProvider {
       // it. The drop rate alone cannot show that, so it is spelled out when it happens.
       // judgeable.length > 0 here: the empty case returned "skipped" above.
       const floorRate = floored.length / judgeable.length;
-      this.log(`[jev-prefilter] ${JSON.stringify(input.keyword)} kept=${kept.length} dropped=${dropped.length} flagged=${flagged} ms=${prefilter.durationMs}${result.inputTokens === undefined ? "" : ` tok=${result.inputTokens}`}${floored.length === 0 ? "" : ` floored=${floored.length}`}${nsfwDropped.length === 0 ? "" : ` nsfwDropped=${nsfwDropped.length}`}${failedChunks === 0 ? "" : ` failedChunks=${failedChunks}`}${floorRate < 0.5 ? "" : ` floorRate=${Math.round(floorRate * 100)}%`}`);
+      this.log(`[jev-prefilter] ${JSON.stringify(keyword)} kept=${kept.length} dropped=${dropped.length} flagged=${flagged} ms=${prefilter.durationMs}${result.inputTokens === undefined ? "" : ` tok=${result.inputTokens}`}${floored.length === 0 ? "" : ` floored=${floored.length}`}${nsfwDropped.length === 0 ? "" : ` nsfwDropped=${nsfwDropped.length}`}${failedChunks === 0 ? "" : ` failedChunks=${failedChunks}`}${floorRate < 0.5 ? "" : ` floorRate=${Math.round(floorRate * 100)}%`}`);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       this.consecutiveFailures += 1;
       kept = snapshot.candidates;
       prefilter = { provider: "jev", model: JEV_MODEL, status: "failed", reason, scores: {}, dropped: [], thresholds, durationMs: this.now() - t0 };
-      this.log(`[jev-prefilter] ${JSON.stringify(input.keyword)} FAILED (fail-open, nothing dropped): ${reason}`);
+      this.log(`[jev-prefilter] ${JSON.stringify(keyword)} FAILED (fail-open, nothing dropped): ${reason}`);
     }
     return { ...snapshot, candidates: kept, prefilter };
   }
