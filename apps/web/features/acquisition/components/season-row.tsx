@@ -8,6 +8,7 @@ import { SeasonDetails } from "../../catalog/components/season-details";
 import { ManualSubscriptionSearchButton, RequestSeasonButton } from "../../catalog/components/title-action-buttons";
 import { SwapEpisodeCell } from "./swap-keep";
 import { MissingEpisodeCell } from "./missing-episode-cell";
+import { ShowPlayTargetTrigger } from "../../player/components/show-play-target-trigger";
 import { UntrackButton } from "./untrack-button";
 import {
   isSeasonEpisodeStateIncomplete,
@@ -115,13 +116,38 @@ function SeasonRowSummary({ season }: SeasonRowSummaryProps) {
   );
 }
 
+function EpisodePlayIcon() {
+  return (
+    <svg
+      className="episode-play-icon"
+      viewBox="0 0 16 16"
+      width="12"
+      height="12"
+      aria-hidden
+      focusable="false"
+    >
+      <path d="M5 3.2 12.2 8 5 12.8Z" fill="currentColor" />
+    </svg>
+  );
+}
+
 interface SeasonEpisodeGridProps {
   episodes: readonly TitleHubSeason["episodes"][number][];
   swap: ReadonlySet<string>;
+  tmdbId: number;
+  mediaType: "tv" | "anime";
+  storageId: string | undefined;
   seasonNumber: number;
 }
 
-function SeasonEpisodeGrid({ episodes, swap, seasonNumber }: SeasonEpisodeGridProps) {
+function SeasonEpisodeGrid({
+  episodes,
+  swap,
+  tmdbId,
+  mediaType,
+  storageId,
+  seasonNumber,
+}: SeasonEpisodeGridProps) {
   return (
     <div className="episode-grid hub-episode-grid">
       {episodes.map((episode) => {
@@ -129,19 +155,47 @@ function SeasonEpisodeGrid({ episodes, swap, seasonNumber }: SeasonEpisodeGridPr
         const stateLabel = EPISODE_STATE_LABEL[episode.displayState] ?? "未知";
         // A 待换 cell is a client piece: 「不换了」 on the message card restores it at once.
         const isMissing = episode.displayState === "missing_aired";
-        return swap.has(episode.episodeCode) ? (
-          <SwapEpisodeCell key={episode.episodeCode} code={episode.episodeCode} stateClass={stateClass} stateLabel={stateLabel} />
-        ) : isMissing ? (
-          <MissingEpisodeCell
-            seasonNumber={seasonNumber}
-            stateClass={stateClass}
-            key={episode.episodeCode}
-            code={episode.episodeCode}
-            stateLabel={stateLabel}
-          />
-        ) : (
+        const episodeNumber = episode.episodeCode.replace(/^S\d+/, "");
+        if (swap.has(episode.episodeCode)) {
+          return (
+            <SwapEpisodeCell key={episode.episodeCode} code={episode.episodeCode} stateClass={stateClass} stateLabel={stateLabel} />
+          );
+        }
+        if (isMissing) {
+          return (
+            <MissingEpisodeCell
+              seasonNumber={seasonNumber}
+              stateClass={stateClass}
+              key={episode.episodeCode}
+              code={episode.episodeCode}
+              stateLabel={stateLabel}
+            />
+          );
+        }
+        if (episode.displayState === "obtained") {
+          return (
+            <ShowPlayTargetTrigger
+              key={episode.episodeCode}
+              tmdbId={tmdbId}
+              mediaType={mediaType}
+              storageId={storageId}
+              season={seasonNumber}
+              episode={episode.episodeCode}
+              className={`episode-cell ${stateClass} episode-cell-play`}
+              ariaLabel={`播放第 ${seasonNumber} 季第 ${episodeNumber} 集`}
+              title={`${episode.episodeCode} · 点击播放`}
+            >
+              <strong>
+                <EpisodePlayIcon />
+                {episodeNumber}
+              </strong>
+              <span>{stateLabel}</span>
+            </ShowPlayTargetTrigger>
+          );
+        }
+        return (
           <div className={`episode-cell ${stateClass}`} key={episode.episodeCode}>
-            <strong>{episode.episodeCode.replace(/^S\d+/, "")}</strong>
+            <strong>{episodeNumber}</strong>
             <span>{stateLabel}</span>
           </div>
         );
@@ -280,6 +334,9 @@ export function SeasonRow({
         <SeasonEpisodeGrid
           episodes={displayedEpisodes}
           swap={swap}
+          tmdbId={tmdbId}
+          mediaType={mediaType}
+          storageId={storageId}
           seasonNumber={season.seasonNumber}
         />
         {canManageMedia ? (

@@ -2,6 +2,7 @@ export * from "./worker.js";
 export * from "./runner-v2.js";
 export * from "./commands.js";
 export * from "./queries.js";
+export * from "./play-target.js";
 export * from "./season-sync.js";
 export * from "./movie-workflow-v2.js";
 export * from "./staging-janitor.js";

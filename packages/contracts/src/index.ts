@@ -111,3 +111,10 @@ export type {
   PathConnectionTestResult,
 } from "./media-library.js";
 
+export type {
+  PlaybackVersion,
+  PlaybackTargetStatus,
+  PlaybackTargetSelected,
+  PlaybackTargetResponse,
+} from "./playback-target.js";
+

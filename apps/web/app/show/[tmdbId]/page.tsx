@@ -22,6 +22,7 @@ import { SwapBadgeLive, SwapKeepProvider } from "../../../features/acquisition/c
 import { EpisodeTargetProvider } from "../../../features/acquisition/components/episode-target-context";
 import { MissingEpisodesDeck } from "../../../features/acquisition/components/missing-episodes-deck";
 import { SeasonRow } from "../../../features/acquisition/components/season-row";
+import { ShowPlayTargetTrigger } from "../../../features/player/components/show-play-target-trigger";
 import { ManualSubscriptionSearchButton, RequestRemainingButton, SubscriptionConfigButton } from "../../../features/catalog/components/title-action-buttons";
 import { UntrackButton } from "../../../features/acquisition/components/untrack-button";
 import { AcquiringStatusTrigger } from "../../../features/acquisition/components/acquiring-status-trigger";
@@ -402,6 +403,28 @@ function MovieHub({
               </h1>
               <p className="hub-attributes">电影</p>
               <div className="hub-actions">
+                {view.state === "acquired" || view.obtained ? (
+                  <ShowPlayTargetTrigger
+                    tmdbId={view.tmdbId}
+                    mediaType="movie"
+                    storageId={storageId}
+                    className="primary-button hub-play-button"
+                    ariaLabel={`播放 ${view.title}`}
+                    title="播放"
+                  >
+                    <svg
+                      className="movie-play-icon"
+                      viewBox="0 0 16 16"
+                      width="13"
+                      height="13"
+                      aria-hidden
+                      focusable="false"
+                    >
+                      <path d="M5 3.2 12.2 8 5 12.8Z" fill="currentColor" />
+                    </svg>
+                    播放
+                  </ShowPlayTargetTrigger>
+                ) : null}
                 {view.state === "untracked" ? (
                   <RequestTrackButton
                     candidateId={movieCandidateId}

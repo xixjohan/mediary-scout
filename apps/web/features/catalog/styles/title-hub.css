@@ -617,3 +617,99 @@ li.hub-season-row.untracked {
   color: var(--text-muted);
   max-width: 36ch;
 }
+
+/* Obtained episode cell as play trigger: keep the green obtained tone, add a
+   restrained affordance and loading/focus feedback. */
+.episode-cell-play {
+  position: relative;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  color: var(--text);
+  transition: transform var(--transition-fast), border-color var(--transition-fast),
+    background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.episode-cell-play strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.episode-cell-play .episode-play-icon {
+  color: var(--accent);
+  opacity: 0.92;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.episode-cell-play:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+  background: rgba(30, 215, 96, 0.2);
+  box-shadow: 0 4px 12px rgba(30, 215, 96, 0.18);
+}
+
+.episode-cell-play:hover:not(:disabled) .episode-play-icon {
+  transform: scale(1.15);
+  opacity: 1;
+}
+
+.episode-cell-play:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.episode-cell-play:disabled,
+.episode-cell-play.is-loading,
+.episode-cell-play[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.72;
+}
+
+.episode-cell-play:disabled .episode-play-icon,
+.episode-cell-play.is-loading .episode-play-icon,
+.episode-cell-play[aria-busy="true"] .episode-play-icon {
+  animation: episode-play-pulse 0.9s ease-in-out infinite;
+}
+
+@keyframes episode-play-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Movie HUB play button in .hub-actions. */
+.hub-play-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  font: inherit;
+  transition: transform var(--transition-fast), box-shadow 0.15s ease, filter 0.15s ease;
+}
+
+.hub-play-button .movie-play-icon {
+  flex-shrink: 0;
+}
+
+.hub-play-button:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.hub-play-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.hub-play-button:disabled,
+.hub-play-button[aria-busy="true"],
+.hub-play-button.is-loading {
+  cursor: progress;
+  opacity: 0.7;
+}

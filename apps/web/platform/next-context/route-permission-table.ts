@@ -73,6 +73,7 @@ export const ROUTE_PERMISSION_TABLE: Record<string, string | readonly string[]> 
   "library/items/batch-action": "library:manage",
   "library/items/batch-rematch": "library:manage",
   "library/play/[episodeId]": "media:play",
+  "show/play-target": "media:play",
 
   // ── 媒体服务器（推送到 Emby/Jellyfin 的实例配置）─────────────────
   "mediaserver/configs": "system:settings",
@@ -154,4 +155,4 @@ export const ROUTE_PERMISSION_TABLE: Record<string, string | readonly string[]> 
  * 已接线端点数。**只增不减**：新增接线要显式改这个数字，从而在评审里被迫看一遍
  * 「新接的这条是不是该给的权限」。这也是本表分批复盘的进度指针。
  */
-export const WIRED_ROUTE_COUNT = 105;
+export const WIRED_ROUTE_COUNT = 106;
