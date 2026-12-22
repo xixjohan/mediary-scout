@@ -1,6 +1,6 @@
 "use client";
 
-import { HardDrive, Layers, Sliders, Eye } from "lucide-react";
+import { HardDrive, Layers, Sliders } from "lucide-react";
 import {
   PRESETS,
   makePriorityGroup,
@@ -10,6 +10,7 @@ import {
 } from "../core/policy-draft";
 import { diagnoseEmptyPreview, type PreviewOutcome, type PreviewProgress } from "../core/policy-preview";
 import { PolicyTemplateTools } from "./policy-template-tools";
+import { PreviewStatusCard } from "./subscription-preview-status-card";
 
 export interface ConnectedDriveSummary {
   id: string;
@@ -258,18 +259,6 @@ export function PolicyFilterSection({
       />
     </div>
   );
-}
-
-function EmptyDiagnosisHint({ diagnosis }: { diagnosis: NonNullable<ReturnType<typeof diagnoseEmptyPreview>> }) {
-  const copy: Record<typeof diagnosis, string> = {
-    source_error: "检索源响应异常，这次「0 命中」不代表没有资源；请稍后重试或让站长检查检索源。",
-    unreleased: "该作品尚未上线数字版，公开源通常还没有可转存的高清资源。",
-    no_candidates: "本次检索没有拿到任何候选，可以精简搜索词后重试。",
-    priority_unmatched: "所有候选都没命中优先级组，被优先级组整体过滤了。",
-    wrong_title: "搜到的大多是别的作品，不是这部——换个更完整的片名、加年份或改用原名重搜。",
-    rule_excludes_all: "这条规则排除了全部候选——检查一下是不是写得过严。",
-  };
-  return <span style={{ color: "var(--text-muted)" }}>{copy[diagnosis]}</span>;
 }
 
 function chipStyle(active: boolean, activeColor: string, activeBg = "rgba(99,102,241,0.25)"): React.CSSProperties {
@@ -558,60 +547,5 @@ function PriorityGroupsSection({
         添加优先级组
       </button>
     </section>
-  );
-}
-
-/** 进度 / 结果 / 0 命中诊断（诊断顺序由 core/policy-preview 决定）。 */
-function PreviewStatusCard({
-  preview,
-  previewProgress,
-  previewError,
-  diagnosis,
-  isExcludedAll,
-}: {
-  preview: PreviewOutcome | null;
-  previewProgress: PreviewProgress | null;
-  previewError: string | null;
-  diagnosis: ReturnType<typeof diagnoseEmptyPreview>;
-  isExcludedAll: boolean;
-}) {
-  if (previewProgress === null && preview === null && previewError === null) return null;
-  return (
-    <div
-      style={{
-        padding: "6px 10px",
-        borderRadius: 6,
-        fontSize: 12,
-        display: "flex",
-        flexDirection: "column",
-        gap: 4,
-        background: isExcludedAll ? "rgba(244,63,94,0.1)" : "rgba(99,102,241,0.08)",
-        border: "1px solid",
-        borderColor: isExcludedAll ? "rgba(244,63,94,0.2)" : "rgba(99,102,241,0.15)",
-      }}
-      role="status"
-      aria-live="polite"
-    >
-      <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <Eye size={14} aria-hidden />
-        {previewProgress !== null ? (
-          <span>
-            正在检索 {previewProgress.done} / {previewProgress.total || "?"} 个关键词
-            {previewProgress.currentKeyword ? `（当前：${previewProgress.currentKeyword}）` : ""}
-            {typeof previewProgress.foundCount === "number" && previewProgress.foundCount > 0
-              ? ` · 已发现 ${previewProgress.foundCount} 条，当前命中 ${previewProgress.matchedCount ?? 0} 条`
-              : ""}
-          </span>
-        ) : preview !== null && previewError === null ? (
-          <span>
-            预计命中 <strong>{preview.matchedCount}</strong> 个资源（共检索 {preview.total} 个，已过滤 {preview.excludedCount} 个
-            {preview.matchedWithSubtitleCount > 0 ? `，其中 ${preview.matchedWithSubtitleCount} 个带中文字幕` : ""}
-            {preview.cached ? "，缓存结果" : ""}）
-          </span>
-        ) : null}
-      </span>
-      {previewError !== null ? <span style={{ color: "var(--text-muted)" }}>{previewError}</span> : null}
-      {diagnosis !== null ? <EmptyDiagnosisHint diagnosis={diagnosis} /> : null}
-    </div>
   );
 }

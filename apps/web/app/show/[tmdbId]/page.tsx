@@ -6,6 +6,7 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { cache, type ReactNode } from "react";
 import { ShowNotFound } from "../../../features/catalog/components/show-not-found";
+import { HubSkeleton } from "../../../features/catalog/components/hub-skeleton";
 import { isMovieUnreleased, type EpisodeDisplayState } from "@media-track/workflow";
 import { AcquiringPoller } from "../../../features/acquisition/components/acquiring-poller";
 import { AcquisitionLockProvider } from "../../../features/acquisition/components/acquisition-lock";
@@ -403,7 +404,7 @@ function MovieHub({
               </h1>
               <p className="hub-attributes">电影</p>
               <div className="hub-actions">
-                {view.state === "acquired" || view.obtained ? (
+                {view.state === "acquired" || view.obtained || view.libraryPlayable ? (
                   <ShowPlayTargetTrigger
                     tmdbId={view.tmdbId}
                     mediaType="movie"
@@ -505,34 +506,6 @@ function MovieHub({
 function formatMovieDate(releaseDate: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(releaseDate);
   return match ? `${match[1]}年${Number(match[2])}月${Number(match[3])}日` : releaseDate;
-}
-
-/** Shared placeholder while the hub streams. Header-only — no fake TV season
- *  rows (movies have none; TV content replaces this quickly). */
-function HubSkeleton({ backLabel, backHref }: { backLabel: string; backHref: string }) {
-  return (
-    <section className="title-hub title-hub-immersive">
-      <div className="hub-hero">
-        <BackLink label={backLabel} fallbackHref={backHref} />
-        <header className="hub-header">
-          <div className="skeleton skeleton-hub-poster" />
-          <div className="skeleton-hub-titleblock">
-            <div className="skeleton skeleton-hub-badge" />
-            <div className="skeleton skeleton-hub-h1" />
-            <div className="skeleton skeleton-hub-line" />
-            <div className="skeleton skeleton-hub-line short" />
-            <div className="skeleton skeleton-hub-line short" />
-          </div>
-        </header>
-      </div>
-      <div className="hub-body movie-synopsis" aria-hidden>
-        <div className="skeleton skeleton-hub-section" />
-        <div className="skeleton skeleton-hub-line" />
-        <div className="skeleton skeleton-hub-line" />
-        <div className="skeleton skeleton-hub-line short" />
-      </div>
-    </section>
-  );
 }
 
 /** This work's messages and 待换 episodes, read once per request (the title badge and

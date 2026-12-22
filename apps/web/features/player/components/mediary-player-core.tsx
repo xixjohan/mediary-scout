@@ -38,6 +38,10 @@ export interface MediaryPlayerCoreProps {
   onPlayerChange?: ((art: ArtplayerType | null) => void) | undefined;
   /** 生命周期阶段变化（供弹窗层展示分段文案）。 */
   onPhaseChange?: ((phase: PlaybackPhase) => void) | undefined;
+  /** 播放失败回调（诊断展示用）；仅上报，不触发任何自动跳转。 */
+  onPlaybackError?: ((info: { errorCode: number | null; message?: string }) => void) | undefined;
+  /** 流恢复可播放（canplay / playing）回调。 */
+  onPlaybackReady?: (() => void) | undefined;
 }
 
 export function MediaryPlayerCore({
@@ -52,6 +56,8 @@ export function MediaryPlayerCore({
   onEnded,
   onPlayerChange,
   onPhaseChange,
+  onPlaybackError,
+  onPlaybackReady,
 }: MediaryPlayerCoreProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<ArtplayerType | null>(null);
@@ -74,12 +80,16 @@ export function MediaryPlayerCore({
   const onPlayerChangeRef = useRef(onPlayerChange);
   const onEndedRef = useRef(onEnded);
   const onPhaseChangeRef = useRef(onPhaseChange);
+  const onPlaybackErrorRef = useRef(onPlaybackError);
+  const onPlaybackReadyRef = useRef(onPlaybackReady);
   const subtitlesRef = useRef(subtitles);
   latestRef.current.fallbackUrl = fallbackUrl;
   latestRef.current.currentUrl = currentUrl;
   onPlayerChangeRef.current = onPlayerChange;
   onEndedRef.current = onEnded;
   onPhaseChangeRef.current = onPhaseChange;
+  onPlaybackErrorRef.current = onPlaybackError;
+  onPlaybackReadyRef.current = onPlaybackReady;
   subtitlesRef.current = subtitles;
 
   useEffect(() => {
@@ -192,6 +202,9 @@ export function MediaryPlayerCore({
       });
       const subtitleTracks = subtitleController.tracks;
       const defaultSubtitle = subtitleController.initialTrack;
+      const isMobile =
+        typeof window !== "undefined" &&
+        window.matchMedia("(max-width: 768px), (max-width: 1024px) and (pointer: coarse)").matches;
 
       art = new Artplayer({
         container: containerRef.current,
@@ -201,7 +214,7 @@ export function MediaryPlayerCore({
         isLive: false,
         muted: false,
         autoplay: autoPlay,
-        pip: true,
+        pip: !isMobile,
         // 关键：关闭 autoSize，让播放器容器始终撑满外层视口。
         // autoSize: true 时 ArtPlayer 会把 $player 高度压成 width/videoRatio
         // （artplayer.mjs:2400-2423），控制条随之浮在画面下沿，容器底部留黑。
@@ -216,7 +229,7 @@ export function MediaryPlayerCore({
         // 会让控制条离开容器底部。画面适配统一走下方 video 层策略。
         aspectRatio: false,
         fullscreen: true,
-        fullscreenWeb: true,
+        fullscreenWeb: !isMobile,
         miniProgressBar: true,
         mutex: true,
         backdrop: true,
@@ -425,8 +438,14 @@ export function MediaryPlayerCore({
 
       // ---- 生命周期事件：驱动状态机（文案、分段耗时、排障都读同一份状态） ----
       art.on("video:loadstart", () => dispatchPhase("FIRST_BYTES"));
-      art.on("video:canplay", () => dispatchPhase("CAN_PLAY"));
-      art.on("video:playing", () => dispatchPhase("PLAYING"));
+      art.on("video:canplay", () => {
+        dispatchPhase("CAN_PLAY");
+        onPlaybackReadyRef.current?.();
+      });
+      art.on("video:playing", () => {
+        dispatchPhase("PLAYING");
+        onPlaybackReadyRef.current?.();
+      });
       art.on("video:progress", () => {
         if (art && !art.video.paused) dispatchPhase("PROGRESS");
       });
@@ -466,8 +485,17 @@ export function MediaryPlayerCore({
       });
 
       // 错误自愈：403 / CORS 时降级为代理流，同样只走 switchUrl 单一路径。
+      const reportPlaybackError = () => {
+        const msg = art?.video?.error?.message;
+        onPlaybackErrorRef.current?.({
+          errorCode: art?.video?.error?.code ?? null,
+          ...(msg ? { message: msg } : {}),
+        });
+      };
+      videoEl.addEventListener("error", reportPlaybackError);
       art.on("error", (error) => {
         console.warn("[MediaryPlayer] 播放遇到异常:", error);
+        reportPlaybackError();
         transitionPhase("fallback");
         dispatchPhase("ERROR");
         const { fallbackUrl: fallback, currentUrl: active } = latestRef.current;

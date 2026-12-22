@@ -9,19 +9,39 @@ import type {
 } from "@media-track/contracts";
 import { episodeCode as buildEpisodeCode } from "../domain/domain.js";
 import { parseEpisodeCode } from "../domain/episode-code.js";
+import { resolveLibraryEpisodeFileMatch } from "../domain/episode-file-identity.js";
 import type { WorkflowScope } from "../domain/workflow-scope.js";
 import type { TrackedSeasonState, WorkflowRepository } from "../persistence/repository.js";
+import {
+  buildUnindexedVerifiedPlayback,
+  dedupeEpisodes,
+  episodeCodeForQuery,
+  isMovieQuery,
+  isPlayableStatus,
+  sortPlaybackVersions,
+  targetEpisodeLabel,
+  toPlaybackVersion,
+} from "./playback-versions.js";
+import type { PlayTargetMediaType, PlayTargetQuery } from "./playback-versions.js";
 
-export type PlayTargetMediaType = "movie" | "tv" | "anime";
+export type { PlayTargetMediaType, PlayTargetQuery } from "./playback-versions.js";
 
-export interface PlayTargetQuery {
-  tmdbId: number;
-  mediaType: PlayTargetMediaType;
-  /** 仅 tv/anime 使用 */
-  season?: number | undefined;
-  /** 规范化后的集号（SxxExx 或数字） */
-  episode?: string | number | undefined;
-}
+export {
+  normalizePlayTargetEpisodeCode,
+  sortPlaybackVersions,
+  toPlaybackVersion,
+} from "./playback-versions.js";
+
+export {
+  EPISODE_PARSE_CONFIDENCE_THRESHOLD,
+  parseEpisodeFileIdentity,
+  resolveLibraryEpisodeFileMatch,
+} from "../domain/episode-file-identity.js";
+export type {
+  EpisodeFileParseIdentity,
+  EpisodeFileParseStatus,
+  LibraryEpisodeFileMatch,
+} from "../domain/episode-file-identity.js";
 
 export interface PlayTargetMediaLibraryStore {
   listLibraries(accountId: string): MediaLibrary[];
@@ -32,12 +52,138 @@ export interface PlayTargetMediaLibraryStore {
   findEpisodeByStorageFile(storageId: string, fileId: string): LibraryEpisode | null;
 }
 
+export interface IndexedLibraryPlaybackEpisode {
+  seasonNumber: number;
+  episodeNumber: number;
+  episodeCode: string;
+}
+
+export interface IndexedLibraryPlaybackSummary {
+  /** 当前范围内是否存在可播的 active 索引行（TV/anime 还需通过文件名集号校验）。 */
+  playable: boolean;
+  /** 仅返回季/集元数据，不携带 fileId、pickCode 或原始文件名。 */
+  episodes: IndexedLibraryPlaybackEpisode[];
+}
+
+function libraryInStorageScope(
+  store: PlayTargetMediaLibraryStore,
+  libraryId: string,
+  scopeStorageId: string | null,
+): boolean {
+  if (!scopeStorageId) return true;
+  const bindings = store.listPathBindings(libraryId);
+  return bindings.length === 0 || bindings.some((binding) => binding.storageId === scopeStorageId);
+}
+
+function findExpectedLibraryItem(
+  store: PlayTargetMediaLibraryStore,
+  library: MediaLibrary,
+  tmdbId: number,
+  movieQuery: boolean,
+): LibraryMediaItem | null {
+  const item = store.findMediaItemByTmdb(library.id, tmdbId);
+  if (!item) return null;
+  const expectedItemType = movieQuery ? "movie" : "tv";
+  return item.mediaType === expectedItemType ? item : null;
+}
+
+function isScopedPlayableEpisode(episode: LibraryEpisode, scopeStorageId: string | null): boolean {
+  if (scopeStorageId && episode.storageId !== scopeStorageId) return false;
+  return isPlayableStatus(episode);
+}
+
+function collectIndexedEpisodes(input: {
+  store: PlayTargetMediaLibraryStore;
+  item: LibraryMediaItem;
+  query: PlayTargetQuery;
+  scopeStorageId: string | null;
+  allowedSeasons: Set<number> | null;
+  found: Map<string, IndexedLibraryPlaybackEpisode>;
+}): boolean {
+  const movieQuery = isMovieQuery(input.query);
+  let moviePlayable = false;
+  for (const season of input.store.listSeasons(input.item.id)) {
+    if (input.allowedSeasons && !input.allowedSeasons.has(season.seasonNumber)) continue;
+    for (const episode of input.store.listEpisodes(season.id)) {
+      if (!isScopedPlayableEpisode(episode, input.scopeStorageId)) continue;
+      if (movieQuery) {
+        moviePlayable = true;
+        continue;
+      }
+      const match = resolveLibraryEpisodeFileMatch({
+        fileName: episode.fileName,
+        seasonNumber: season.seasonNumber,
+        mediaType: input.query.mediaType === "anime" ? "anime" : "tv",
+      });
+      if (!match.accepted || match.episodeNumber === null) continue;
+      const episodeCode = buildEpisodeCode(season.seasonNumber, match.episodeNumber);
+      input.found.set(`${season.seasonNumber}:${match.episodeNumber}`, {
+        seasonNumber: season.seasonNumber,
+        episodeNumber: match.episodeNumber,
+        episodeCode,
+      });
+    }
+  }
+  return moviePlayable;
+}
+
+/**
+ * 服务端按账号/存储范围批量查询某 TMDB 条目的已入库可播集。
+ *
+ * TV/anime 复用 resolveLibraryEpisodeFileMatch：即使历史索引把整季写成 E01，
+ * 也只按可靠文件名映射到真实集号；ambiguous/unmatched 或动漫无显式季号时不参与入口展示。
+ */
+export function findIndexedLibraryPlayback(input: {
+  store: PlayTargetMediaLibraryStore;
+  accountId: string;
+  scopeStorageId: string | null;
+  tmdbId: number;
+  mediaType: PlayTargetMediaType;
+  seasonNumbers?: readonly number[] | undefined;
+}): IndexedLibraryPlaybackSummary {
+  const { store, accountId, scopeStorageId, tmdbId, mediaType, seasonNumbers } = input;
+  const query: PlayTargetQuery = { tmdbId, mediaType };
+  const movieQuery = isMovieQuery(query);
+  const allowedSeasons = !movieQuery && seasonNumbers ? new Set(seasonNumbers) : null;
+  const found = new Map<string, IndexedLibraryPlaybackEpisode>();
+  let moviePlayable = false;
+
+  for (const library of store.listLibraries(accountId)) {
+    if (library.accountId !== accountId) continue;
+    if (!libraryInStorageScope(store, library.id, scopeStorageId)) continue;
+    const item = findExpectedLibraryItem(store, library, tmdbId, movieQuery);
+    if (!item) continue;
+    if (
+      collectIndexedEpisodes({
+        store,
+        item,
+        query,
+        scopeStorageId,
+        allowedSeasons,
+        found,
+      })
+    ) {
+      moviePlayable = true;
+    }
+  }
+
+  const episodes = [...found.values()].sort(
+    (a, b) => a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber,
+  );
+  return {
+    playable: movieQuery ? moviePlayable : episodes.length > 0,
+    episodes,
+  };
+}
+
 export interface PlayTargetRepository extends Pick<
   WorkflowRepository,
   "listTrackedSeasonStates" | "listActiveWorkflowRuns"
 > {
   mediaLibraryStore: PlayTargetMediaLibraryStore;
 }
+
+export type PlayTargetSource = "tracked" | "library" | "none";
 
 export interface PlayTargetResolution {
   status: PlaybackTargetStatus;
@@ -46,97 +192,7 @@ export interface PlayTargetResolution {
   versions: PlaybackVersion[];
   primaryEpisode: LibraryEpisode | null;
   message?: string;
-}
-
-export function normalizePlayTargetEpisodeCode(
-  season: number,
-  episode: string | number,
-): string | null {
-  if (typeof episode === "number") {
-    if (!Number.isInteger(episode) || episode <= 0) return null;
-    return buildEpisodeCode(season, episode);
-  }
-  const raw = episode.trim();
-  if (/^\d{1,4}$/.test(raw)) {
-    const n = Number(raw);
-    if (!Number.isInteger(n) || n <= 0) return null;
-    return buildEpisodeCode(season, n);
-  }
-  const parsed = parseEpisodeCode(raw.toUpperCase());
-  if (!parsed || parsed.seasonNumber !== season) return null;
-  return buildEpisodeCode(parsed.seasonNumber, parsed.episodeNumber);
-}
-
-export function toPlaybackVersion(episode: LibraryEpisode): PlaybackVersion {
-  return {
-    episodeId: episode.id,
-    storageId: episode.storageId,
-    fileId: episode.fileId,
-    fileName: episode.fileName,
-    pickCode: episode.pickCode ?? null,
-    versionTag: episode.versionTag ?? null,
-    resolution: episode.resolution ?? null,
-    videoCodec: episode.videoCodec ?? null,
-    sizeBytes: episode.sizeBytes,
-    isDefault: Boolean(episode.isDefaultVersion),
-    subtitles: episode.subtitles ?? [],
-  };
-}
-
-function resolutionRank(resolution: string | null | undefined): number {
-  const value = (resolution ?? "").toLowerCase();
-  if (/2160|4k|uhd/.test(value)) return 4;
-  if (/1440/.test(value)) return 3;
-  if (/1080/.test(value)) return 2;
-  if (/720/.test(value)) return 1;
-  if (/480|576/.test(value)) return 0;
-  return -1;
-}
-
-/**
- * 版本排序：显式默认版本优先，其次分辨率、体积降序，最后用稳定字段兜底。
- * 首条即默认选中版本。
- */
-export function sortPlaybackVersions(versions: PlaybackVersion[]): PlaybackVersion[] {
-  return [...versions].sort((a, b) => {
-    if (Boolean(a.isDefault) !== Boolean(b.isDefault)) return a.isDefault ? -1 : 1;
-    const resDiff = resolutionRank(b.resolution) - resolutionRank(a.resolution);
-    if (resDiff !== 0) return resDiff;
-    const sizeDiff = (b.sizeBytes ?? 0) - (a.sizeBytes ?? 0);
-    if (sizeDiff !== 0) return sizeDiff;
-    const tagDiff = (a.versionTag ?? "").localeCompare(b.versionTag ?? "");
-    if (tagDiff !== 0) return tagDiff;
-    const fileDiff = a.fileName.localeCompare(b.fileName);
-    if (fileDiff !== 0) return fileDiff;
-    return a.fileId.localeCompare(b.fileId);
-  });
-}
-
-function isPlayableStatus(episode: LibraryEpisode): boolean {
-  return episode.status !== "missing" && episode.status !== "tombstoned";
-}
-
-function dedupeEpisodes(episodes: LibraryEpisode[]): LibraryEpisode[] {
-  const seen = new Set<string>();
-  const out: LibraryEpisode[] = [];
-  for (const episode of episodes) {
-    const key = episode.id || `${episode.storageId}:${episode.fileId}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(episode);
-  }
-  return out;
-}
-
-function isMovieQuery(query: PlayTargetQuery): boolean {
-  return query.mediaType === "movie";
-}
-
-function targetEpisodeLabel(query: PlayTargetQuery): string | undefined {
-  if (isMovieQuery(query)) return "正片";
-  const season = query.season ?? 1;
-  const code = normalizePlayTargetEpisodeCode(season, query.episode ?? 1);
-  return code ?? undefined;
+  source?: PlayTargetSource | undefined;
 }
 
 function trackedStatesForQuery(states: TrackedSeasonState[], query: PlayTargetQuery): TrackedSeasonState[] {
@@ -145,11 +201,6 @@ function trackedStatesForQuery(states: TrackedSeasonState[], query: PlayTargetQu
     if (isMovieQuery(query)) return state.title.type === "movie";
     return state.title.type !== "movie" && state.season.seasonNumber === (query.season ?? 1);
   });
-}
-
-function episodeCodeForQuery(query: PlayTargetQuery): string | null {
-  if (isMovieQuery(query)) return null;
-  return normalizePlayTargetEpisodeCode(query.season ?? 1, query.episode ?? 1);
 }
 
 function collectTrackedEpisodeFileIds(
@@ -172,6 +223,7 @@ interface LibraryLookupResult {
   title: string | null;
   active: LibraryEpisode[];
   missing: LibraryEpisode[];
+  rejectedIndexRows: number;
 }
 
 function episodesFromLibraryItem(
@@ -179,7 +231,7 @@ function episodesFromLibraryItem(
   item: LibraryMediaItem,
   query: PlayTargetQuery,
   storageId: string | null,
-): { active: LibraryEpisode[]; missing: LibraryEpisode[] } {
+): { active: LibraryEpisode[]; missing: LibraryEpisode[]; rejectedIndexRows: number } {
   const seasonNumber = query.season ?? 1;
   const episodeCodeValue = episodeCodeForQuery(query);
   const parsed = episodeCodeValue ? parseEpisodeCode(episodeCodeValue) : null;
@@ -189,11 +241,24 @@ function episodesFromLibraryItem(
     ? seasons
     : seasons.filter((season) => season.seasonNumber === seasonNumber);
   const candidates: LibraryEpisode[] = [];
+  let rejectedIndexRows = 0;
   for (const season of targetSeasons) {
     for (const episode of store.listEpisodes(season.id)) {
       if (storageId && episode.storageId !== storageId) continue;
-      if (!isMovieQuery(query) && parsed && episode.episodeNumber !== parsed.episodeNumber) {
-        continue;
+      if (!isMovieQuery(query)) {
+        if (!parsed) continue;
+        const match = resolveLibraryEpisodeFileMatch({
+          fileName: episode.fileName,
+          seasonNumber: season.seasonNumber,
+          mediaType: query.mediaType === "anime" ? "anime" : "tv",
+        });
+        if (!match.accepted) {
+          rejectedIndexRows++;
+          continue;
+        }
+        if (match.episodeNumber !== parsed.episodeNumber) {
+          continue;
+        }
       }
       candidates.push(episode);
     }
@@ -204,7 +269,7 @@ function episodesFromLibraryItem(
     if (isPlayableStatus(episode)) active.push(episode);
     else missing.push(episode);
   }
-  return { active, missing };
+  return { active, missing, rejectedIndexRows };
 }
 
 function findIndexedLibraryEpisodes(input: {
@@ -218,20 +283,15 @@ function findIndexedLibraryEpisodes(input: {
   const missing: LibraryEpisode[] = [];
   let title: string | null = null;
   let firstMissingTitle: string | null = null;
+  let rejectedIndexRows = 0;
 
   for (const library of store.listLibraries(accountId)) {
-    if (scopeStorageId) {
-      const bindings = store.listPathBindings(library.id);
-      if (bindings.length > 0 && !bindings.some((binding) => binding.storageId === scopeStorageId)) {
-        continue;
-      }
-    }
-    const item = store.findMediaItemByTmdb(library.id, query.tmdbId);
+    if (!libraryInStorageScope(store, library.id, scopeStorageId)) continue;
+    const item = findExpectedLibraryItem(store, library, query.tmdbId, isMovieQuery(query));
     if (!item) continue;
-    const expectedItemType = isMovieQuery(query) ? "movie" : "tv";
-    if (item.mediaType !== expectedItemType) continue;
 
     const found = episodesFromLibraryItem(store, item, query, scopeStorageId);
+    rejectedIndexRows += found.rejectedIndexRows;
     if (found.active.length > 0) {
       title = title ?? item.title;
       active.push(...found.active);
@@ -246,6 +306,7 @@ function findIndexedLibraryEpisodes(input: {
     title: title ?? firstMissingTitle,
     active: dedupeEpisodes(active),
     missing: dedupeEpisodes(missing),
+    rejectedIndexRows,
   };
 }
 
@@ -280,14 +341,19 @@ function toResolution(input: {
   title: string;
   query: PlayTargetQuery;
   activeEpisodes?: LibraryEpisode[];
+  versions?: PlaybackVersion[];
+  primaryEpisode?: LibraryEpisode | null;
   message?: string;
+  source?: PlayTargetSource | undefined;
 }): PlayTargetResolution {
   const activeEpisodes = dedupeEpisodes(input.activeEpisodes ?? []);
-  const versions = sortPlaybackVersions(activeEpisodes.map(toPlaybackVersion));
-  const primaryEpisode =
-    (versions[0]?.episodeId
-      ? activeEpisodes.find((episode) => episode.id === versions[0]!.episodeId)
-      : null) ?? activeEpisodes[0] ?? null;
+  const versions =
+    input.versions ?? sortPlaybackVersions(activeEpisodes.map(toPlaybackVersion));
+  const primaryEpisode = input.versions
+    ? (input.primaryEpisode ?? null)
+    : ((versions[0]?.episodeId
+        ? activeEpisodes.find((episode) => episode.id === versions[0]!.episodeId)
+        : null) ?? activeEpisodes[0] ?? null);
   const episodeLabel = targetEpisodeLabel(input.query);
   return {
     status: input.status,
@@ -296,7 +362,188 @@ function toResolution(input: {
     versions,
     primaryEpisode,
     ...(input.message ? { message: input.message } : {}),
+    ...(input.source ? { source: input.source } : {}),
   };
+}
+
+interface TrackedPlaybackRows {
+  activeEpisodes: LibraryEpisode[];
+  missingEpisodes: LibraryEpisode[];
+  unindexedVerifiedCount: number;
+  unindexedFileIds: string[];
+}
+
+function collectTrackedPlaybackRows(input: {
+  store: PlayTargetMediaLibraryStore;
+  tracked: { title: string; fileIds: string[] } | null;
+  trackedStorageId: string | null;
+}): TrackedPlaybackRows {
+  const activeEpisodes: LibraryEpisode[] = [];
+  const missingEpisodes: LibraryEpisode[] = [];
+  const unindexedFileIds: string[] = [];
+  if (!input.tracked || input.tracked.fileIds.length === 0) {
+    return { activeEpisodes, missingEpisodes, unindexedVerifiedCount: 0, unindexedFileIds };
+  }
+  if (!input.trackedStorageId) {
+    return {
+      activeEpisodes,
+      missingEpisodes,
+      unindexedVerifiedCount: input.tracked.fileIds.length,
+      unindexedFileIds: [...input.tracked.fileIds],
+    };
+  }
+  for (const fileId of input.tracked.fileIds) {
+    const row = input.store.findEpisodeByStorageFile(input.trackedStorageId, fileId);
+    if (!row) {
+      unindexedFileIds.push(fileId);
+      continue;
+    }
+    if (isPlayableStatus(row)) activeEpisodes.push(row);
+    else missingEpisodes.push(row);
+  }
+  return {
+    activeEpisodes,
+    missingEpisodes,
+    unindexedVerifiedCount: unindexedFileIds.length,
+    unindexedFileIds,
+  };
+}
+
+function applyLibraryFallback(input: {
+  store: PlayTargetMediaLibraryStore;
+  accountId: string;
+  query: PlayTargetQuery;
+  scopeStorageId: string | null;
+  tracked: { title: string; fileIds: string[] } | null;
+  hasTrackedFiles: boolean;
+  activeEpisodes: LibraryEpisode[];
+  missingEpisodes: LibraryEpisode[];
+}): { fallback: LibraryLookupResult; usedLibraryFallback: boolean } {
+  if (input.activeEpisodes.length === 0 && !input.hasTrackedFiles) {
+    const fallback = findIndexedLibraryEpisodes({
+      store: input.store,
+      accountId: input.accountId,
+      query: input.query,
+      scopeStorageId: input.scopeStorageId,
+    });
+    input.activeEpisodes.push(...fallback.active);
+    input.missingEpisodes.push(...fallback.missing);
+    return { fallback, usedLibraryFallback: fallback.active.length > 0 };
+  }
+  return {
+    fallback: {
+      title: input.tracked?.title ?? null,
+      active: [],
+      missing: [],
+      rejectedIndexRows: 0,
+    },
+    usedLibraryFallback: false,
+  };
+}
+
+function resolvePlayTargetSource(
+  activeCount: number,
+  hasTrackedFiles: boolean,
+  usedLibraryFallback: boolean,
+): PlayTargetSource {
+  if (activeCount > 0 && hasTrackedFiles) return "tracked";
+  return usedLibraryFallback ? "library" : "none";
+}
+
+async function resolveUnavailablePlayTarget(input: {
+  repository: PlayTargetRepository;
+  scope: WorkflowScope;
+  query: PlayTargetQuery;
+  trackedStates: TrackedSeasonState[];
+  title: string;
+  trackedTitle: string | null;
+  fallback: LibraryLookupResult;
+  missingEpisodes: LibraryEpisode[];
+  unindexedVerifiedCount: number;
+  unindexedFileIds: string[];
+  trackedStorageId: string | null;
+  source: PlayTargetSource;
+  label: string;
+}): Promise<PlayTargetResolution> {
+  if (input.missingEpisodes.length > 0) {
+    return toResolution({
+      status: "missing_file",
+      title: input.title,
+      query: input.query,
+      source: input.source,
+      message: "影视库记录显示该集文件已缺失或被标记失效，请重新扫描影视库。",
+    });
+  }
+
+  const organizing = await detectActiveRun({
+    repository: input.repository,
+    scope: input.scope,
+    query: input.query,
+    trackedStates: input.trackedStates,
+  });
+  if (organizing) {
+    return toResolution({
+      status: "organizing",
+      title: input.title,
+      query: input.query,
+      source: input.source,
+      message: "该条目正在整理或替换中，请稍后再试。",
+    });
+  }
+
+  if (input.unindexedFileIds.length > 0 && input.trackedStorageId) {
+    const playback = buildUnindexedVerifiedPlayback({
+      query: input.query,
+      title: input.title,
+      label: input.label,
+      seasonId: input.trackedStates[0]?.season.id ?? "",
+      storageId: input.trackedStorageId,
+      fileIds: input.unindexedFileIds,
+    });
+    if (playback.versions.length > 0) {
+      return toResolution({
+        status: "ok",
+        title: input.title,
+        query: input.query,
+        versions: playback.versions,
+        primaryEpisode: playback.primaryEpisode,
+        source: "tracked",
+      });
+    }
+  }
+
+  if (input.unindexedVerifiedCount > 0) {
+    return toResolution({
+      status: "not_indexed",
+      title: input.title,
+      query: input.query,
+      source: input.source,
+      message: "已追踪到已获取文件，但尚未完成影视库入库索引，请稍后重试或重新扫描。",
+    });
+  }
+
+  if (input.fallback.rejectedIndexRows > 0 && input.query.mediaType !== "anime") {
+    return toResolution({
+      status: "not_indexed",
+      title: input.trackedTitle ?? input.title,
+      query: input.query,
+      source: input.source,
+      message:
+        "影视库索引中的集号无法可靠确认（可能为旧索引污染），已停止自动播放；请重新扫描或修复索引。",
+    });
+  }
+
+  const notFoundMessage =
+    input.query.mediaType === "anime"
+      ? "未找到精确匹配的已入库文件（可能涉及绝对集数或多季编号映射），已停止猜测以避免播错集。"
+      : "未找到该条目对应的已入库文件。";
+  return toResolution({
+    status: "not_indexed",
+    title: input.trackedTitle ?? input.title,
+    query: input.query,
+    source: input.source,
+    message: input.label ? `${notFoundMessage}（${input.label}）` : notFoundMessage,
+  });
 }
 
 export async function resolvePlayTarget(input: {
@@ -314,87 +561,54 @@ export async function resolvePlayTarget(input: {
   const tracked = collectTrackedEpisodeFileIds(trackedStates, query);
   const trackedStorageId = scopeStorageId ?? trackedStates[0]?.connectedStorageId ?? null;
 
-  const activeEpisodes: LibraryEpisode[] = [];
-  const missingEpisodes: LibraryEpisode[] = [];
-  let unindexedVerifiedCount = 0;
+  const {
+    activeEpisodes,
+    missingEpisodes,
+    unindexedVerifiedCount,
+    unindexedFileIds,
+  } = collectTrackedPlaybackRows({
+    store,
+    tracked,
+    trackedStorageId,
+  });
+  const hasTrackedFiles = Boolean(tracked && tracked.fileIds.length > 0);
 
-  if (tracked && tracked.fileIds.length > 0 && trackedStorageId) {
-    for (const fileId of tracked.fileIds) {
-      const row = store.findEpisodeByStorageFile(trackedStorageId, fileId);
-      if (!row) {
-        unindexedVerifiedCount++;
-        continue;
-      }
-      if (isPlayableStatus(row)) activeEpisodes.push(row);
-      else missingEpisodes.push(row);
-    }
-  } else if (tracked && tracked.fileIds.length > 0) {
-    unindexedVerifiedCount = tracked.fileIds.length;
-  }
-
-  // 追踪状态已给出版本时优先使用；否则回退到「未追踪但已入库」的按作品查询。
-  let fallback: LibraryLookupResult = { title: null, active: [], missing: [] };
-  if (activeEpisodes.length === 0) {
-    fallback = findIndexedLibraryEpisodes({
-      store,
-      accountId: scope.accountId,
-      query,
-      scopeStorageId,
-    });
-    activeEpisodes.push(...fallback.active);
-    missingEpisodes.push(...fallback.missing);
-  } else {
-    // 版本已解析，标题取追踪记录。
-    fallback.title = tracked?.title ?? null;
-  }
+  // 追踪状态已给出版本时优先使用；只有追踪未关联任何 verifiedFileIds 时才回退到「未追踪但已入库」查询。
+  const { fallback, usedLibraryFallback } = applyLibraryFallback({
+    store,
+    accountId: scope.accountId,
+    query,
+    scopeStorageId,
+    tracked,
+    hasTrackedFiles,
+    activeEpisodes,
+    missingEpisodes,
+  });
 
   const title = fallback.title ?? tracked?.title ?? `TMDB ${query.tmdbId}`;
+  const source = resolvePlayTargetSource(
+    activeEpisodes.length,
+    hasTrackedFiles,
+    usedLibraryFallback,
+  );
 
   if (activeEpisodes.length > 0) {
-    return toResolution({ status: "ok", title, query, activeEpisodes });
+    return toResolution({ status: "ok", title, query, activeEpisodes, source });
   }
 
-  if (missingEpisodes.length > 0) {
-    return toResolution({
-      status: "missing_file",
-      title,
-      query,
-      message: "影视库记录显示该集文件已缺失或被标记失效，请重新扫描影视库。",
-    });
-  }
-
-  const organizing = await detectActiveRun({
+  return resolveUnavailablePlayTarget({
     repository,
     scope,
     query,
     trackedStates,
-  });
-  if (organizing) {
-    return toResolution({
-      status: "organizing",
-      title,
-      query,
-      message: "该条目正在整理或替换中，请稍后再试。",
-    });
-  }
-
-  if (unindexedVerifiedCount > 0) {
-    return toResolution({
-      status: "not_indexed",
-      title,
-      query,
-      message: "已追踪到已获取文件，但尚未完成影视库入库索引，请稍后重试或重新扫描。",
-    });
-  }
-
-  const notFoundMessage =
-    query.mediaType === "anime"
-      ? "未找到精确匹配的已入库文件（可能涉及绝对集数或多季编号映射），已停止猜测以避免播错集。"
-      : "未找到该条目对应的已入库文件。";
-  return toResolution({
-    status: "not_indexed",
-    title: tracked?.title ?? title,
-    query,
-    message: label ? `${notFoundMessage}（${label}）` : notFoundMessage,
+    title,
+    trackedTitle: tracked?.title ?? null,
+    fallback,
+    missingEpisodes,
+    unindexedVerifiedCount,
+    unindexedFileIds,
+    trackedStorageId,
+    source,
+    label,
   });
 }

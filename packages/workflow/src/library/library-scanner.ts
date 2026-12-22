@@ -10,6 +10,10 @@ import {
 import { type SqliteMediaLibraryRepository } from "../persistence/sqlite/sqlite-media-library.js";
 import { identifyMediaFile } from "../domain/media-identification-engine.js";
 import { episodeCodeFromFileName } from "../domain/episode-code.js";
+import {
+  EPISODE_PARSE_CONFIDENCE_THRESHOLD,
+  parseEpisodeFileIdentity,
+} from "../domain/episode-file-identity.js";
 import { FilenameQualityAdapter } from "../domain/filename-quality-adapter.js";
 import type { DriveFileManager, DriveFileItem } from "../storage/drive-file-manager-types.js";
 import { inferExtension } from "../storage/drive-file-manager.js";
@@ -475,14 +479,39 @@ export class MediaLibraryScanner {
         // 2. 解析季号 (Season) 与集号 (Episode)
         let seasonNum = identified.seasonNumber;
         let epNum = identified.episodeNumber ?? 1;
+        let episodeName: string | null = identified.suggestedCanonicalName;
+        const isSeriesFile =
+          isSeriesLibrary || targetMediaType === "tv" || identified.mediaType === "tv";
 
-        // 专门通过 episodeCodeFromFileName 支持国漫连续编号与多格式解析 (如 EP02, [02], 125, 第125集)
-        const parsedEpCode = episodeCodeFromFileName(file.name, seasonNum);
-        if (parsedEpCode) {
-          const epMatch = /[Ss](\d+)[Ee](\d+)/.exec(parsedEpCode);
-          if (epMatch && epMatch[2]) {
-            seasonNum = Number(epMatch[1]);
-            epNum = Number(epMatch[2]);
+        if (isSeriesFile) {
+          // TV/anime 绝不因解析失败默认第 1 集：仅 exact/candidate 才写入确定集号，其余写 0 待复核。
+          const identity = parseEpisodeFileIdentity(file.name, {
+            fallbackSeason: seasonNum,
+          });
+          const accepted =
+            (identity.status === "exact" || identity.status === "candidate") &&
+            identity.episodeNumber !== null &&
+            identity.confidence >= EPISODE_PARSE_CONFIDENCE_THRESHOLD;
+          if (accepted && identity.episodeNumber !== null) {
+            seasonNum = identity.seasonNumber;
+            epNum = identity.episodeNumber;
+            const extMatch = /\.[a-zA-Z0-9]+$/.exec(file.name);
+            const ext = extMatch ? extMatch[0].toLowerCase() : ".mkv";
+            episodeName = `${identified.title} - S${String(seasonNum).padStart(2, "0")}E${String(epNum).padStart(2, "0")}${ext}`;
+          } else {
+            epNum = 0;
+            episodeName = null;
+          }
+        } else {
+          // 电影/非剧集保留原逻辑（电影查询不按集号过滤）。
+          // 专门通过 episodeCodeFromFileName 支持国漫连续编号与多格式解析 (如 EP02, [02], 125, 第125集)
+          const parsedEpCode = episodeCodeFromFileName(file.name, seasonNum);
+          if (parsedEpCode) {
+            const epMatch = /[Ss](\d+)[Ee](\d+)/.exec(parsedEpCode);
+            if (epMatch && epMatch[2]) {
+              seasonNum = Number(epMatch[1]);
+              epNum = Number(epMatch[2]);
+            }
           }
         }
 
@@ -504,7 +533,7 @@ export class MediaLibraryScanner {
           seasonId: season.id,
           bindingId: binding.id,
           episodeNumber: epNum,
-          episodeName: identified.suggestedCanonicalName,
+          episodeName,
           storageId: binding.storageId,
           fileId: file.id,
           fileName: file.name,

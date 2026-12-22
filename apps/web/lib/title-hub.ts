@@ -2,6 +2,7 @@ import { buildTitleId, buildTvCandidateId, buildMovieCandidateId } from "@media-
 import { isLiveSearch } from "./search-provider";
 import {
   createTmdbMetadataProvider,
+  findIndexedLibraryPlayback,
   getTrackedSeasonStatusView,
   isMovieUnreleased,
   isUserVisibleWorkflowKind,
@@ -53,6 +54,8 @@ export interface TitleHubSeason {
   trackedSeasonId: string | null;
   /** A queued or running workflow pinned to this season; other seasons stay actionable. */
   acquiring?: boolean;
+  /** Untracked season: active indexed episode codes in the scoped library (metadata only). */
+  playableEpisodes?: string[];
   episodes: EpisodeStatusCell[];
 }
 
@@ -96,6 +99,8 @@ export interface MovieHubView {
    *  of the film is queued or running (a user's replace request keeps the old file)
    *  the state reads 获取中. */
   obtained: boolean;
+  /** Untracked film has an active indexed file in the scoped library (playback entry only). */
+  libraryPlayable?: boolean;
 }
 
 export type DetailView = TitleHubView | MovieHubView;
@@ -164,7 +169,11 @@ function buildTitleHubTrackedSeason(input: {
   };
 }
 
-export async function getTitleHubView(tmdbId: number, storageId?: string): Promise<TitleHubView | null> {
+export async function getTitleHubView(
+  tmdbId: number,
+  storageId?: string,
+  typeHint?: "movie" | "tv" | "anime",
+): Promise<TitleHubView | null> {
   const repository = getWorkflowRepository();
   const scope = await getActiveWorkspaceScope(storageId);
   await ensureDemoSeeded(repository);
@@ -201,6 +210,22 @@ export async function getTitleHubView(tmdbId: number, storageId?: string): Promi
     ]),
   ].sort((a, b) => a - b);
 
+  const mediaType = dbTitle?.type === "anime" || typeHint === "anime" ? "anime" : "tv";
+  const libraryPlayback = findIndexedLibraryPlayback({
+    store: repository.mediaLibraryStore,
+    accountId: scope.accountId,
+    scopeStorageId: scope.connectedStorageId,
+    tmdbId,
+    mediaType,
+    seasonNumbers,
+  });
+  const playableBySeason = new Map<number, string[]>();
+  for (const episode of libraryPlayback.episodes) {
+    const list = playableBySeason.get(episode.seasonNumber) ?? [];
+    list.push(episode.episodeCode);
+    playableBySeason.set(episode.seasonNumber, list);
+  }
+
   const seasons: TitleHubSeason[] = [];
   for (const seasonNumber of seasonNumbers) {
     const tracked = trackedBySeason.get(seasonNumber);
@@ -234,6 +259,7 @@ export async function getTitleHubView(tmdbId: number, storageId?: string): Promi
         missingAiredCount: 0,
         trackedSeasonId: null,
         acquiring: false,
+        playableEpisodes: playableBySeason.get(seasonNumber) ?? [],
         episodes: [],
       });
     }
@@ -251,7 +277,7 @@ export async function getTitleHubView(tmdbId: number, storageId?: string): Promi
 
   return {
     kind: "tv",
-    mediaType: dbTitle?.type === "anime" ? "anime" : "tv",
+    mediaType,
     tmdbId,
     ...meta,
     aggregate,
@@ -302,8 +328,17 @@ export async function getDetailView(
     if (!movieTarget) {
       return null;
     }
+    // Playability is driven by the same scoped library lookup as play-target, so an
+    // untracked film already on disk gets a play entry without faking tracked state.
+    const libraryPlayable = findIndexedLibraryPlayback({
+      store: repository.mediaLibraryStore,
+      accountId: scope.accountId,
+      scopeStorageId: scope.connectedStorageId,
+      tmdbId,
+      mediaType: "movie",
+    }).playable;
     // Untracked stays untracked even if unreleased — `reserved` means tracked + waiting.
-    return movieHubViewFromTitle(movieTarget.title, "untracked", false, false);
+    return movieHubViewFromTitle(movieTarget.title, "untracked", false, false, libraryPlayable);
   };
 
   if (typeHint === "movie") {
@@ -314,7 +349,7 @@ export async function getDetailView(
   }
 
   // Season-shaped (tv/anime) hub — same drive scope. Covers tracked tv + TMDB tv target.
-  const tv = await getTitleHubView(tmdbId, storageId);
+  const tv = await getTitleHubView(tmdbId, storageId, typeHint);
   if (tv) {
     return tv;
   }
@@ -328,6 +363,7 @@ function movieHubViewFromTitle(
   state: MovieHubView["state"],
   acquiring: boolean,
   obtained: boolean,
+  libraryPlayable = false,
 ): MovieHubView {
   return {
     kind: "movie",
@@ -342,6 +378,7 @@ function movieHubViewFromTitle(
     state,
     acquiring,
     obtained,
+    ...(libraryPlayable ? { libraryPlayable: true } : {}),
   };
 }
 

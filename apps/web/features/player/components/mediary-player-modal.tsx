@@ -7,6 +7,7 @@ import type ArtplayerType from "artplayer";
 import { MediaryPlayerCore } from "./mediary-player-core";
 import { copyText } from "../clipboard";
 import { ManualCopyPanel } from "./manual-copy-panel";
+import { PlayerMobileMenu, PlayerMobileTopBar, PlaybackErrorOverlay } from "./player-mobile-menu";
 import { SHORTCUT_HINT, SHORTCUT_SUMMARY, usePlayerShortcuts } from "../player-shortcuts";
 import {
   HINT_VISIBILITY_LABELS,
@@ -44,7 +45,6 @@ export interface MediaryPlayerModalProps {
   modeLocked?: boolean;
   onClose: () => void;
 }
-
 export function MediaryPlayerModal({
   title,
   streamUrl,
@@ -59,6 +59,7 @@ export function MediaryPlayerModal({
 }: MediaryPlayerModalProps) {
   const [mounted, setMounted] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const [playbackError, setPlaybackError] = useState<{ errorCode: number | null; message?: string } | null>(null);
   // 程序化复制全部失败时（极少数浏览器/权限策略），给出可手动复制的兜底。
   const [manualCopyUrl, setManualCopyUrl] = useState<string | null>(null);
   // 投送控制 = 显式状态机（mode + origin）。旧实现用 4 个并行标志表达同一事实，
@@ -67,6 +68,9 @@ export function MediaryPlayerModal({
   const [controlsVisible, setControlsVisible] = useState(true);
   const [hintVisibility, setHintVisibility] = useState<HintVisibility>("auto");
   const [showHelp, setShowHelp] = useState(false);
+  // 水合安全：首屏始终按桌面端渲染，挂载后再按 matchMedia 结果切换移动端外壳。
+  const [isMobile, setIsMobile] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const hideTimerRef = useRef<NodeJS.Timeout | null>(null);
   const playerRef = useRef<ArtplayerType | null>(null);
 
@@ -99,6 +103,24 @@ export function MediaryPlayerModal({
     };
   }, [resetHideTimer, modeLocked]);
 
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 768px), (max-width: 1024px) and (pointer: coarse)");
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  // 移动端铺满视口时锁定底层页面滚动，卸载 / 退回桌面宽度后恢复。
+  useEffect(() => {
+    if (!isMobile) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, [isMobile]);
+
   // 父级交付模式异步到达 → 交状态机裁决（policy 态接受，user 态不被覆盖）。
   useEffect(() => {
     setDelivery((prev) => reduceDeliveryControl(prev, { type: "SERVER_DECISION", mode: deliveryMode, source: deliverySource }).state);
@@ -125,9 +147,13 @@ export function MediaryPlayerModal({
   const fallbackUrl = delivery.mode === "redirect" && proxyUrl ? proxyUrl : undefined;
   const switchable = canOfferModeSwitch(delivery, { locked: modeLocked, canToggle: Boolean(proxyUrl) });
   const modeLabel = modeLabelOf;
+  const [absoluteStreamUrl, setAbsoluteStreamUrl] = useState(activeUrl);
+  useEffect(() => { // 水合安全：挂载后再解析为绝对地址
+    setAbsoluteStreamUrl(activeUrl.startsWith("http") ? activeUrl : new URL(activeUrl, window.location.origin).toString()); setPlaybackError(null);
+  }, [activeUrl]);
 
   const copyAbsoluteLink = async () => {
-    const fullUrl = activeUrl.startsWith("http") ? activeUrl : `${window.location.origin}${activeUrl}`;
+    const fullUrl = absoluteStreamUrl;
     // HTTP 局域网源下 navigator.clipboard 不存在，必须走三级降级适配器。
     const strategy = await copyText(fullUrl);
     if (strategy === "manual") {
@@ -166,35 +192,26 @@ export function MediaryPlayerModal({
 
   return createPortal(
     <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        background: "rgba(0, 0, 0, 0.94)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        zIndex: 9999,
-        backdropFilter: "blur(16px)",
-        padding: "0.5rem",
-      }}
+      style={{ position: "fixed", inset: 0, background: "rgba(0, 0, 0, 0.94)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999, backdropFilter: "blur(16px)", padding: isMobile ? 0 : "0.5rem" }}
       onClick={onClose}
     >
       {/* 沉浸式无边框影院视口 */}
       <div
-        style={{
-          position: "relative",
-          width: "96vw",
-          maxWidth: "1480px",
-          height: "92vh",
-          maxHeight: "920px",
-          borderRadius: "14px",
-          overflow: "hidden",
-          background: "#000",
-          boxShadow: "0 30px 60px -12px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(255, 255, 255, 0.1)",
-        }}
+        style={{ position: "relative", width: isMobile ? "100vw" : "96vw", maxWidth: isMobile ? "100vw" : "1480px", height: isMobile ? "100dvh" : "92vh", maxHeight: isMobile ? "100dvh" : "920px", borderRadius: isMobile ? 0 : "14px", paddingTop: isMobile ? "env(safe-area-inset-top, 0px)" : undefined, paddingBottom: isMobile ? "env(safe-area-inset-bottom, 0px)" : undefined, paddingLeft: isMobile ? "env(safe-area-inset-left, 0px)" : undefined, paddingRight: isMobile ? "env(safe-area-inset-right, 0px)" : undefined, boxSizing: isMobile ? "border-box" : undefined, overflow: "hidden", background: "#000", boxShadow: isMobile ? "none" : "0 30px 60px -12px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(255, 255, 255, 0.1)" }}
         onClick={(e) => e.stopPropagation()}
         onMouseMove={resetHideTimer}
+        onPointerDown={resetHideTimer}
+        onTouchStart={resetHideTimer}
       >
+        {isMobile ? (
+          <PlayerMobileTopBar
+            title={title}
+            visible={controlsVisible}
+            onOpenMenu={() => setMenuOpen(true)}
+            onClose={onClose}
+          />
+        ) : (
+        <>
         {/* 顶部悬浮遮罩控制层 (Top Floating Overlay) */}
         <div
           style={{
@@ -432,54 +449,25 @@ export function MediaryPlayerModal({
             </button>
           </div>
         </div>
+        </>
+        )}
 
         {/* P2-C：投送决策原因常驻展示（不随顶部控制层渐隐，避免只能 hover 才看到） */}
+        {!isMobile && (
         <div
           data-testid="player-delivery-reason"
           title={deliveryReason ?? undefined}
-          style={{
-            position: "absolute",
-            top: "82px",
-            left: "1.4rem",
-            zIndex: 9998,
-            maxWidth: "min(62%, 720px)",
-            padding: "0.3rem 0.7rem",
-            borderRadius: "8px",
-            background: "rgba(0, 0, 0, 0.55)",
-            backdropFilter: "blur(6px)",
-            border: "1px solid rgba(255, 255, 255, 0.10)",
-            color: "rgba(255, 255, 255, 0.72)",
-            fontSize: "0.74rem",
-            lineHeight: 1.45,
-            pointerEvents: "none",
-          }}
+          style={{ position: "absolute", top: "82px", left: "1.4rem", zIndex: 9998, maxWidth: "min(62%, 720px)", padding: "0.3rem 0.7rem", borderRadius: "8px", background: "rgba(0, 0, 0, 0.55)", backdropFilter: "blur(6px)", border: "1px solid rgba(255, 255, 255, 0.10)", color: "rgba(255, 255, 255, 0.72)", fontSize: "0.74rem", lineHeight: 1.45, pointerEvents: "none" }}
         >
           <span style={{ color: "#a1a1aa" }}>投送决策：</span>
           {decisionText}
         </div>
+        )}
 
         {/* 底部悬浮快捷提示胶囊：三档偏好（常显 / 自动渐隐 / 隐藏），文案由命令注册表生成 */}
-        {hintVisibility !== "hidden" && (
+        {!isMobile && hintVisibility !== "hidden" && (
           <div
-            style={{
-              position: "absolute",
-              bottom: "64px",
-              left: "1.4rem",
-              zIndex: 9999,
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "0.65rem",
-              padding: "0.35rem 0.85rem",
-              borderRadius: "9999px",
-              background: "rgba(0, 0, 0, 0.65)",
-              backdropFilter: "blur(8px)",
-              border: "1px solid rgba(255, 255, 255, 0.1)",
-              fontSize: "0.78rem",
-              color: "var(--text-muted, #a1a1aa)",
-              opacity: hintVisibility === "always" || controlsVisible ? 1 : 0,
-              pointerEvents: hintVisibility === "always" || controlsVisible ? "auto" : "none",
-              transition: "opacity 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
-            }}
+            style={{ position: "absolute", bottom: "64px", left: "1.4rem", zIndex: 9999, display: "inline-flex", alignItems: "center", gap: "0.65rem", padding: "0.35rem 0.85rem", borderRadius: "9999px", background: "rgba(0, 0, 0, 0.65)", backdropFilter: "blur(8px)", border: "1px solid rgba(255, 255, 255, 0.1)", fontSize: "0.78rem", color: "var(--text-muted, #a1a1aa)", opacity: hintVisibility === "always" || controlsVisible ? 1 : 0, pointerEvents: hintVisibility === "always" || controlsVisible ? "auto" : "none", transition: "opacity 0.3s cubic-bezier(0.4, 0, 0.2, 1)" }}
           >
             <span style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem", color: "#22c55e", fontWeight: 500 }}>
               <Zap size={13} /> Web Audio 人声增强
@@ -571,6 +559,22 @@ export function MediaryPlayerModal({
           />
         )}
 
+        {/* 移动端「更多」底部菜单：收纳投送决策、模式切换与复制链接 */}
+        {isMobile && menuOpen && (
+          <PlayerMobileMenu
+            decisionText={decisionText}
+            deliveryMode={delivery.mode}
+            canToggle={Boolean(switchable.toggle)}
+            canReset={Boolean(switchable.reset)}
+            absoluteStreamUrl={absoluteStreamUrl}
+            copyState={copyState}
+            onToggleMode={toggleDeliveryMode}
+            onReset={resetDeliveryPreference}
+            onCopyLink={() => void copyAbsoluteLink()}
+            onClose={() => setMenuOpen(false)}
+          />
+        )}
+
         {/* 100% 满屏核心播放器画布 */}
         <div style={{ width: "100%", height: "100%", position: "relative" }}>
           <MediaryPlayerCore
@@ -585,8 +589,10 @@ export function MediaryPlayerModal({
             onPlayerChange={(art) => {
               playerRef.current = art;
             }}
+            onPlaybackError={(info) => setPlaybackError(info)} onPlaybackReady={() => setPlaybackError(null)}
           />
         </div>
+        {playbackError && <PlaybackErrorOverlay fileName={title || activeUrl} errorCode={playbackError.errorCode} absoluteStreamUrl={absoluteStreamUrl} copyState={copyState} onCopyLink={() => void copyAbsoluteLink()} onDismiss={() => setPlaybackError(null)} />}
       </div>
     </div>,
     document.body

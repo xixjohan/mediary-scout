@@ -147,6 +147,54 @@ function describeVersion(version: PlaybackVersion, index: number): string {
   return version.isDefault ? `${base}（默认）` : base;
 }
 
+function trimOptionalText(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function parsePlaybackTargetJson(json: unknown): PlaybackTargetPayload | null {
+  return json && typeof json === "object" ? (json as PlaybackTargetPayload) : null;
+}
+
+async function readPlaybackTargetPayload(response: Response): Promise<PlaybackTargetPayload | null> {
+  try {
+    return parsePlaybackTargetJson(await response.json());
+  } catch {
+    return null;
+  }
+}
+
+function buildNoticeState(
+  payload: PlaybackTargetPayload | null,
+  title: string | undefined,
+): NoticeState {
+  return {
+    ...(title ? { title } : {}),
+    message: resolvePlayTargetErrorMessage(payload, payload?.status),
+  };
+}
+
+function buildOpenPlayerState(
+  payload: PlaybackTargetPayload,
+  title: string | undefined,
+): OpenPlayerState | null {
+  const versions = Array.isArray(payload.versions) ? payload.versions : [];
+  if (payload.status !== "ok" || !payload.selected || versions.length === 0) {
+    return null;
+  }
+  const episodeLabel = trimOptionalText(payload.episodeLabel);
+  return {
+    title: title ?? "正在播放",
+    ...(episodeLabel ? { episodeLabel } : {}),
+    versions,
+    selected: payload.selected,
+    selectedIndex: findInitialVersionIndex(versions, payload.selected),
+  };
+}
+
+function isAbortedRequest(controller: AbortController, error: unknown): boolean {
+  return controller.signal.aborted || (error instanceof Error && error.name === "AbortError");
+}
+
 function resolveVersionSelected(state: OpenPlayerState): PlaybackTargetSelected {
   const version = state.versions[state.selectedIndex] ?? state.versions[0];
   if (!version) return state.selected;
@@ -360,62 +408,23 @@ export function ShowPlayTargetTrigger({
         cache: "no-store",
         signal: controller.signal,
       });
-
-      let payload: PlaybackTargetPayload | null = null;
-      try {
-        const json: unknown = await response.json();
-        if (json && typeof json === "object") {
-          payload = json as PlaybackTargetPayload;
-        }
-      } catch {
-        payload = null;
-      }
+      const payload = await readPlaybackTargetPayload(response);
 
       if (controller.signal.aborted) return;
 
-      const payloadTitle =
-        typeof payload?.title === "string" && payload.title.trim()
-          ? payload.title.trim()
-          : undefined;
-
-      if (!response.ok) {
-        setNotice({
-          ...(payloadTitle ? { title: payloadTitle } : {}),
-          message: resolvePlayTargetErrorMessage(payload, payload?.status),
-        });
-        return;
+      const payloadTitle = trimOptionalText(payload?.title);
+      if (response.ok && payload) {
+        const player = buildOpenPlayerState(payload, payloadTitle);
+        if (player) {
+          setNotice(null);
+          setOpenPlayer(player);
+          return;
+        }
       }
 
-      if (!payload) {
-        setNotice({ message: DEFAULT_PLAY_TARGET_ERROR_MESSAGE });
-        return;
-      }
-
-      const versions = Array.isArray(payload.versions) ? payload.versions : [];
-      if (payload.status === "ok" && payload.selected && versions.length > 0) {
-        const episodeLabel =
-          typeof payload.episodeLabel === "string" && payload.episodeLabel.trim()
-            ? payload.episodeLabel.trim()
-            : undefined;
-        setNotice(null);
-        setOpenPlayer({
-          title: payloadTitle ?? "正在播放",
-          ...(episodeLabel ? { episodeLabel } : {}),
-          versions,
-          selected: payload.selected,
-          selectedIndex: findInitialVersionIndex(versions, payload.selected),
-        });
-        return;
-      }
-
-      setNotice({
-        ...(payloadTitle ? { title: payloadTitle } : {}),
-        message: resolvePlayTargetErrorMessage(payload, payload.status),
-      });
+      setNotice(buildNoticeState(payload, payloadTitle));
     } catch (error) {
-      if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
-        return;
-      }
+      if (isAbortedRequest(controller, error)) return;
       setNotice({ message: DEFAULT_PLAY_TARGET_ERROR_MESSAGE });
     } finally {
       if (abortRef.current === controller) {

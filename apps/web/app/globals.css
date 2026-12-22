@@ -141,3 +141,15 @@ html.mediary-fullscreen .art-video-player.art-fullscreen-web {
   width: 100vw !important;
   height: 100vh !important;
 }
+
+/* 移动端 Artplayer 触控友好控制条与底部安全区适配 */
+@media (max-width: 768px), (max-width: 1024px) and (pointer: coarse) {
+  .art-video-player {
+    --art-control-height: 44px;
+    --art-control-icon-size: 24px;
+  }
+
+  .art-video-player .art-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}

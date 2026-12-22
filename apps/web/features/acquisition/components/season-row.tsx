@@ -281,6 +281,51 @@ export function SeasonRow({
   const needsSync = isSeasonEpisodeStateIncomplete(season);
 
   if (!season.tracked) {
+    const playableEpisodes = season.playableEpisodes ?? [];
+    if (playableEpisodes.length > 0) {
+      return (
+        <li>
+          <SeasonDetails initiallyOpen={false}>
+            <summary className="hub-season-row untracked">
+              <SeasonRowSummary season={season} />
+            </summary>
+            <div className="season-untracked-playback">
+              <div className="episode-grid hub-episode-grid">
+                {playableEpisodes.map((episodeCode) => {
+                  const episodeNumber = episodeCode.replace(/^S\d+/, "");
+                  return (
+                    <ShowPlayTargetTrigger
+                      key={episodeCode}
+                      tmdbId={tmdbId}
+                      mediaType={mediaType}
+                      storageId={storageId}
+                      season={season.seasonNumber}
+                      episode={episodeCode}
+                      className="episode-cell obtained episode-cell-play"
+                      ariaLabel={`播放第 ${season.seasonNumber} 季第 ${episodeNumber} 集`}
+                      title={`${episodeCode} · 点击播放`}
+                    >
+                      <strong>
+                        <EpisodePlayIcon />
+                        {episodeNumber}
+                      </strong>
+                      <span>已入库</span>
+                    </ShowPlayTargetTrigger>
+                  );
+                })}
+              </div>
+              <RequestSeasonButton
+                tmdbId={tmdbId}
+                seasonNumber={season.seasonNumber}
+                storageId={storageId}
+                titleAcquiring={acquiring}
+                demoEntry={demoEntry}
+              />
+            </div>
+          </SeasonDetails>
+        </li>
+      );
+    }
     return (
       <li className="hub-season-row untracked">
         <SeasonRowSummary season={season} />
